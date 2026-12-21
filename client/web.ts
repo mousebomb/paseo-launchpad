@@ -22,6 +22,25 @@ interface WheelTarget {
 
 export type { WheelPagerCallbacks };
 
+/** 文本节点里用于判断是否被截断的最小形状 */
+interface TextMeasureTarget {
+  scrollWidth?: number;
+  clientWidth?: number;
+}
+
+/**
+ * 判断一个 Text 元素当前是否被省略号截断（Web 端比较 scrollWidth 与 clientWidth）。
+ * 原生端没有 hover 场景，直接返回 false。
+ */
+export function isTextTruncated(target: unknown): boolean {
+  if (Platform.OS !== "web" || !target) return false;
+  const element = target as TextMeasureTarget;
+  if (typeof element.scrollWidth !== "number" || typeof element.clientWidth !== "number") {
+    return false;
+  }
+  return element.scrollWidth > element.clientWidth + 1;
+}
+
 /**
  * 给网格区域挂上滚轮 / 触控板翻页手势（节奏逻辑见 shared/wheel-pager.ts）：
  * - 鼠标滚轮：向下滚 → 下一页，向上滚 → 上一页

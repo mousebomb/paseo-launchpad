@@ -10,6 +10,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, ProjectIcon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ComponentRef } from "react";
 import { Animated, Easing, Pressable, Text, View } from "react-native";
 import type { LayoutChangeEvent } from "react-native";
 import {
@@ -24,7 +25,7 @@ import {
 import type { LayoutTier } from "../shared/grid";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 import { computeDragTranslateX } from "../shared/slide";
-import { attachWheelPager } from "./web";
+import { attachWheelPager, isTextTruncated } from "./web";
 
 /** 翻页滑动动画时长（ms） */
 const PAGE_SLIDE_MS = 280;
@@ -112,6 +113,10 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
     cellActive: {
       backgroundColor: theme.colors.surface1,
     },
+    // 标题截断时把整个格子抬到上层，完整标题不会被相邻图标/下一行遮住
+    cellRaised: {
+      zIndex: 20,
+    },
     iconBox: {
       width: iconBox,
       height: iconBox,
@@ -125,6 +130,32 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
       fontSize: nameFont,
       fontWeight: "500" as const,
       lineHeight: nameLine,
+    },
+    // 标题区域：正常文字占位，完整标题浮层绝对定位在同一位置并居中于自己的图标
+    nameWrap: {
+      alignSelf: "stretch" as const,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+    },
+    nameOverlayWrap: {
+      position: "absolute" as const,
+      top: 0,
+      bottom: 0,
+      left: 0,
+      right: 0,
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+      zIndex: 20,
+    },
+    nameOverlayPill: {
+      flexShrink: 0,
+      paddingHorizontal: 8,
+      paddingVertical: 1,
+      borderRadius: 8,
+      borderWidth: 1,
+      backgroundColor: theme.colors.surface1,
+      borderColor: theme.colors.border,
     },
     hostLabel: {
       alignSelf: "stretch" as const,
@@ -225,6 +256,9 @@ function ProjectCell({
 }) {
   const project = useProject(projectRef);
   const [active, setActive] = useState(false);
+  // 项目名被省略号截断时，hover/聚焦显示完整标题浮层
+  const [truncated, setTruncated] = useState(false);
+  const nameRef = useRef<ComponentRef<typeof Text>>(null);
 
   // 项目快照可能暂时缺失（例如刚移除），保留空位避免布局跳动
   if (!project) {
@@ -232,6 +266,8 @@ function ProjectCell({
   }
 
   const activate = () => {
+    // 进入格子时测量标题文本是否真的被截断（Web 端比较 scrollWidth 与 clientWidth）
+    setTruncated(isTextTruncated(nameRef.current));
     setActive(true);
     onHover(project);
   };
@@ -239,6 +275,7 @@ function ProjectCell({
     setActive(false);
     onHover(null);
   };
+  const showFullTitle = active && truncated;
 
   return (
     <Pressable
@@ -249,14 +286,30 @@ function ProjectCell({
       onHoverOut={deactivate}
       onFocus={activate}
       onBlur={deactivate}
-      style={[styles.cell, active && styles.cellActive]}
+      style={[styles.cell, active && styles.cellActive, showFullTitle && styles.cellRaised]}
     >
       <View style={styles.iconBox}>
         <ProjectIcon project={projectRef} size={iconSize} displayName={project.displayName} />
       </View>
-      <Text numberOfLines={1} ellipsizeMode="tail" style={styles.name}>
-        {project.displayName}
-      </Text>
+      <View style={styles.nameWrap}>
+        <Text
+          ref={nameRef}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={styles.name}
+        >
+          {project.displayName}
+        </Text>
+        {showFullTitle ? (
+          <View pointerEvents="none" style={styles.nameOverlayWrap}>
+            <View style={styles.nameOverlayPill}>
+              <Text numberOfLines={1} style={styles.name}>
+                {project.displayName}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+      </View>
       {hostLabel ? (
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.hostLabel}>
           {hostLabel}
