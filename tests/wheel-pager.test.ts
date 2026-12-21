@@ -15,10 +15,16 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
  * 横向松手时若有提交方向，像真实界面一样更新当前页。
  */
 function harness(
-  options: WheelPagerOptions & { pageCount?: number; startPage?: number } = {},
+  options: WheelPagerOptions & { pageCount?: number; startPage?: number; stepMs?: number } = {},
 ) {
-  const { pageCount = 5, startPage = 0, ...pagerOptions } = options;
+  const { pageCount = 5, startPage = 0, stepMs = 16, ...pagerOptions } = options;
   let page = startPage;
+  // 可推进的测试时钟：每次取时间前进 stepMs，用于构造快/慢手势
+  let time = 0;
+  const now = () => {
+    time += stepMs;
+    return time;
+  };
   const pages: number[] = [];
   const drags: number[] = [];
   const dragEnds: Array<{ direction: number; offset: number }> = [];
@@ -38,7 +44,7 @@ function harness(
         if (direction !== 0) page += direction;
       },
     },
-    { quietMs: 20, ...pagerOptions },
+    { quietMs: 20, now, ...pagerOptions },
   );
   return { machine, pages, drags, dragEnds, current: () => page };
 }
@@ -145,17 +151,84 @@ test("横向拖拽超过阈值（48px）松手提交翻页", async () => {
   h.machine.dispose();
 });
 
-test("回归：左滑拖动后立即右滑，位移跟手回退并提交上一页", async () => {
-  const h = harness({ pageCount: 5, startPage: 2, quietMs: 16 });
-  // 左滑（deltaX 为正 → 朝向下一页）累计 60px
-  h.machine.handle(px(60, 0));
-  assert.deepEqual(h.drags, [60]);
-  // 立即右滑（deltaX 为负），位移先回到 0 再到 -70，而不是被锁定丢弃
+test("回归：慢速左滑拖动中立即右滑，位移跟手回退并提交上一页", async () => {
+  // 每 100ms 移动 20px（0.2px/ms）属于慢速拖动，不会触发快速甩动提前提交
+  const h = harness({ pageCount: 5, startPage: 2, quietMs: 16, stepMs: 100 });
+  h.machine.handle(px(20, 0));
+  h.machine.handle(px(20, 0));
+  h.machine.handle(px(20, 0));
+  assert.deepEqual(h.drags, [20, 40, 60]);
+  assert.deepEqual(h.dragEnds, []); // 慢速拖动还没松手，不提交
+
+  // 立即右滑（deltaX 为负），位移从 60 回退到 -70 并提交上一页
   h.machine.handle(px(-130, 0));
-  assert.deepEqual(h.drags, [60, -70]);
-  await wait(40);
+  assert.deepEqual(h.drags, [20, 40, 60, -70]);
   assert.deepEqual(h.dragEnds, [{ direction: -1, offset: -70 }]);
+  await wait(40);
+  assert.deepEqual(h.dragEnds, [{ direction: -1, offset: -70 }]); // 静默结束不重复回调
   assert.equal(h.current(), 1);
+  h.machine.dispose();
+});
+
+test("快速甩动：位移过阈值就立刻提交翻页，不等松手和惯性结束", async () => {
+  const h = harness({ pageCount: 5, startPage: 0, quietMs: 16, stepMs: 16 });
+  h.machine.handle(px(30, 0));
+  assert.deepEqual(h.dragEnds, []); // 30px < 48px 阈值
+  h.machine.handle(px(30, 0));
+  // 第二次事件后立刻提交（此刻手指可能还贴着触控板、惯性也还没开始）
+  assert.deepEqual(h.dragEnds, [{ direction: 1, offset: 60 }]);
+  assert.equal(h.current(), 1);
+
+  // 之后的同向惯性尾巴被忽略：不继续拖动，也不重复提交
+  h.machine.handle(px(20, 0));
+  h.machine.handle(px(10, 0));
+  h.machine.handle(px(5, 0));
+  assert.deepEqual(h.drags, [30, 60]);
+  assert.deepEqual(h.dragEnds, [{ direction: 1, offset: 60 }]);
+  await wait(40);
+  assert.deepEqual(h.dragEnds, [{ direction: 1, offset: 60 }]);
+  assert.equal(h.current(), 1);
+  h.machine.dispose();
+});
+
+test("慢速拖动不提前提交：速度低于甩动阈值时松手才判定提交", async () => {
+  // 每 100ms 移动 20px（0.2px/ms）低于 0.35px/ms 甩动阈值
+  const h = harness({ pageCount: 5, startPage: 0, quietMs: 16, stepMs: 100 });
+  h.machine.handle(px(20, 0));
+  h.machine.handle(px(20, 0));
+  h.machine.handle(px(20, 0));
+  h.machine.handle(px(20, 0));
+  assert.deepEqual(h.drags, [20, 40, 60, 80]);
+  assert.deepEqual(h.dragEnds, []); // 拖动距离已超过 48px，但速度不够快，仍在跟手
+
+  await wait(40); // 静默视为松手
+  assert.deepEqual(h.dragEnds, [{ direction: 1, offset: 80 }]);
+  assert.equal(h.current(), 1);
+  h.machine.dispose();
+});
+
+test("提前提交后，惯性尾巴里的反向滑动可立即开始新拖动并翻回", async () => {
+  const h = harness({ pageCount: 5, startPage: 2, quietMs: 16, stepMs: 16 });
+  h.machine.handle(px(30, 0));
+  h.machine.handle(px(30, 0));
+  assert.deepEqual(h.dragEnds, [{ direction: 1, offset: 60 }]);
+  assert.equal(h.current(), 3);
+
+  // 同向惯性尾巴忽略
+  h.machine.handle(px(15, 0));
+  assert.deepEqual(h.drags, [30, 60]);
+
+  // 反向滑动累计到 8px 切为新拖动（以新页为基准），继续滑动后快速甩动翻回
+  h.machine.handle(px(-30, 0));
+  assert.deepEqual(h.drags, [30, 60, -30]);
+  h.machine.handle(px(-30, 0));
+  assert.deepEqual(h.dragEnds, [
+    { direction: 1, offset: 60 },
+    { direction: -1, offset: -60 },
+  ]);
+  assert.equal(h.current(), 2);
+  await wait(40);
+  assert.equal(h.dragEnds.length, 2); // 不重复回调
   h.machine.dispose();
 });
 

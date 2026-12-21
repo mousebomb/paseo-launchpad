@@ -33,8 +33,12 @@ export interface WheelPagerOptions {
   threshold?: number;
   /** 横向拖拽位移（px）超过该值，松手时提交翻页，否则回弹 */
   dragCommitThreshold?: number;
+  /** 横向拖动速度（px/ms）达到该值时，位移过阈值就立即提交翻页（快速甩动），不等惯性结束 */
+  flickVelocity?: number;
   /** 多久没有新事件视为手势结束（ms） */
   quietMs?: number;
+  /** 时钟函数，测试可注入；默认 Date.now */
+  now?: () => number;
 }
 
 export interface WheelPagerMachine {
@@ -50,6 +54,10 @@ export const DEFAULT_PAGE_THRESHOLD = 28;
 export const DEFAULT_DRAG_COMMIT_THRESHOLD = 48;
 /** 默认手势结束静默时长（ms） */
 export const DEFAULT_GESTURE_QUIET_MS = 130;
+/** 默认快速甩动判定速度（px/ms）：达到该速度且位移过阈值就立刻提交翻页 */
+export const DEFAULT_FLICK_VELOCITY = 0.35;
+/** 速度指数平滑权重（新事件占比），避免单个抖动事件误判为甩动 */
+const VELOCITY_SMOOTHING = 0.4;
 /** deltaMode = 1（按行）时每行折算的像素 */
 const LINE_PIXELS = 16;
 /** deltaMode = 2（按页）时每页折算的像素 */
@@ -76,7 +84,9 @@ export function createWheelPager(
 ): WheelPagerMachine {
   const threshold = options.threshold ?? DEFAULT_PAGE_THRESHOLD;
   const dragCommitThreshold = options.dragCommitThreshold ?? DEFAULT_DRAG_COMMIT_THRESHOLD;
+  const flickVelocity = options.flickVelocity ?? DEFAULT_FLICK_VELOCITY;
   const quietMs = options.quietMs ?? DEFAULT_GESTURE_QUIET_MS;
+  const getNow = options.now ?? (() => Date.now());
 
   let mode: GestureMode = "idle";
   /** 未判定主轴期间两轴的绝对位移累计 */
@@ -95,6 +105,12 @@ export function createWheelPager(
   let horizontalSwitch = 0;
   /** 横向拖拽的带符号累计位移（px） */
   let dragOffset = 0;
+  /** 横向快速甩动已提前提交的翻页方向；null 表示尚未提交 */
+  let horizontalCommitted: PageDirection | null = null;
+  /** 横向拖动的平滑速度（px/ms），用于判断快速甩动 */
+  let smoothedVelocity = 0;
+  /** 上一个事件的时间戳（ms），用于计算速度 */
+  let lastEventTime: number | null = null;
   let quietTimer: ReturnType<typeof setTimeout> | null = null;
 
   const resetState = () => {
@@ -108,6 +124,9 @@ export function createWheelPager(
     lockedDirection = null;
     horizontalSwitch = 0;
     dragOffset = 0;
+    horizontalCommitted = null;
+    smoothedVelocity = 0;
+    lastEventTime = null;
     quietTimer = null;
   };
 
@@ -121,6 +140,11 @@ export function createWheelPager(
   const endGesture = () => {
     quietTimer = null;
     if (mode === "horizontal") {
+      // 甩动时已经提前提交过翻页：惯性尾巴结束时只清理，不再重复回调
+      if (horizontalCommitted !== null) {
+        resetState();
+        return;
+      }
       const offset = dragOffset;
       let direction: PageDirection | 0 = 0;
       if (Math.abs(offset) >= dragCommitThreshold) {
@@ -190,16 +214,55 @@ export function createWheelPager(
     const absY = Math.abs(deltaY);
     if (deltaX === 0 && deltaY === 0) return;
 
+    // 事件间隔用于横向甩动速度计算；每个事件只推进一次时钟
+    const now = getNow();
+    const dt = lastEventTime === null ? 16 : Math.max(1, now - lastEventTime);
+    lastEventTime = now;
+
     if (mode === "idle") {
       mode = "undecided";
     }
 
     if (mode === "horizontal") {
       scheduleEnd();
+
+      if (horizontalCommitted !== null) {
+        // 已提前提交翻页：同向惯性尾巴忽略；反向输入累计够了就作为新的拖动
+        if (deltaX === 0) return;
+        if (deltaX * horizontalCommitted < 0) {
+          reverseAccumulated += deltaX;
+          if (Math.abs(reverseAccumulated) >= HORIZONTAL_SWITCH_PX) {
+            dragOffset = reverseAccumulated;
+            reverseAccumulated = 0;
+            horizontalCommitted = null;
+            smoothedVelocity = 0;
+            callbacks.onDrag?.(dragOffset);
+          }
+        }
+        return;
+      }
+
       // 横向手势已确定：无条件累计 deltaX，夹带竖向抖动也不丢失跟手位移
       if (deltaX === 0) return;
+      const instantVelocity = Math.abs(deltaX) / dt;
+      smoothedVelocity =
+        smoothedVelocity === 0
+          ? instantVelocity
+          : smoothedVelocity * (1 - VELOCITY_SMOOTHING) + instantVelocity * VELOCITY_SMOOTHING;
       dragOffset += deltaX;
       callbacks.onDrag?.(dragOffset);
+
+      // 快速甩动：位移达到提交阈值且速度够快，立刻提交翻页，不等松手/惯性结束
+      if (Math.abs(dragOffset) >= dragCommitThreshold) {
+        const direction: PageDirection = dragOffset > 0 ? 1 : -1;
+        if (smoothedVelocity >= flickVelocity && callbacks.canPage(direction)) {
+          const offsetSnapshot = dragOffset;
+          dragOffset = 0;
+          horizontalCommitted = direction;
+          reverseAccumulated = 0;
+          callbacks.onDragEnd?.(direction, offsetSnapshot);
+        }
+      }
       return;
     }
 
