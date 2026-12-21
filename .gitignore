@@ -1,1 +1,4 @@
 node_modules/
+
+# 统一日志目录软链接
+devlog
