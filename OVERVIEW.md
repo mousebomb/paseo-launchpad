@@ -6,6 +6,8 @@ Launchpad is a full-screen project launcher for Paseo, modeled after the macOS L
 
 Projects appear in the order they were added to Paseo. Wide windows show seven columns and five rows per page; smaller windows and phone-sized layouts use fewer, smaller cells. Pages never scroll: use the footer arrows, page dots, `PageUp` / `PageDown`, the mouse wheel, a two-finger trackpad swipe, or a touch swipe to change pages. On touch screens, a horizontal drag moves the page strip with your finger and commits or snaps back on release; a vertical swipe flips pages on release. Arrow keys move the selection across the grid and `Enter` opens the selected project. Typing while focus is outside the search field moves focus to search. Search matches project names and root paths using Paseo's fuzzy ranking and selects the first match.
 
+On Paseo desktop, right-clicking a local project icon opens a small menu with two actions: open the project in a new Paseo window, or open its folder in the system file manager (Finder, Explorer, or Files). The menu closes when you click elsewhere, press `Escape`, turn pages, or swipe; it is not shown on web, on mobile, or for projects on remote hosts.
+
 Launchpad is available from the sidebar, the `Cmd+Shift+L` (`Mod+Shift+L`) shortcut, and the `⌘K` command center.
 
 ## Requirements and setup
@@ -14,8 +16,8 @@ Requires Paseo 0.22.1 or later. No extra setup, accounts, API keys, or external 
 
 ## Data access and permissions
 
-Launchpad reads the local project list that Paseo has already loaded: each project's display name, root path, configured icon, and host label when multiple hosts are connected. It does not read workspace files, credentials, or settings, and it stores no data. Choosing a project calls Paseo's native action to open the new-workspace flow for that project. The plugin makes no network requests and does not download or install software.
+Launchpad reads the local project list that Paseo has already loaded: each project's display name, root path, configured icon, and host label when multiple hosts are connected. It does not read workspace files, credentials, or settings, and it stores no data. Choosing a project calls Paseo's native action to open the new-workspace flow for that project. The right-click menu only appears for projects that belong to the local Paseo daemon on the desktop app; it asks the desktop app for the local daemon ID, opens a new window on the project folder, or hands the folder path to the system file manager. The plugin makes no network requests and does not download or install software.
 
 ## Limitations
 
-Launchpad is a launcher view; the workspace itself is created by Paseo. Grid density changes only at responsive tier thresholds, and project icons are shown at up to 80 px, so low-resolution images may look soft.
+Launchpad is a launcher view; the workspace itself is created by Paseo. Grid density changes only at responsive tier thresholds, and project icons are shown at up to 80 px, so low-resolution images may look soft. The right-click actions rely on the desktop app's existing window and file-manager bridges; they are available only in the desktop app for local-host projects.

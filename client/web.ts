@@ -83,6 +83,117 @@ export function attachWheelPager(target: unknown, callbacks: WheelPagerCallbacks
   };
 }
 
+/** 相对视口的矩形（px），用于把鼠标坐标换算到启动台容器内 */
+export interface ClientRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 读取元素相对视口的矩形；非 Web 端或 ref 尚未挂载时返回 null。
+ */
+export function getClientRect(target: unknown): ClientRect | null {
+  if (Platform.OS !== "web" || !target) return null;
+  const element = target as { getBoundingClientRect?: () => ClientRect };
+  if (typeof element.getBoundingClientRect !== "function") return null;
+  const rect = element.getBoundingClientRect();
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+}
+
+// 右键菜单监听用到的最小浏览器事件形状
+interface ContextMenuEventLike {
+  clientX: number;
+  clientY: number;
+  target: unknown;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+interface ContextMenuTargetElement {
+  addEventListener(
+    type: "contextmenu",
+    listener: (event: ContextMenuEventLike) => void,
+  ): void;
+  removeEventListener(
+    type: "contextmenu",
+    listener: (event: ContextMenuEventLike) => void,
+  ): void;
+}
+
+export interface ProjectContextMenuCallbacks {
+  /** 右键落在项目格子上时触发；返回 true 表示接管并屏蔽默认菜单 */
+  onContextMenu(position: { x: number; y: number }): boolean;
+}
+
+/** 向上找到最近的可交互元素（项目格子是 role="button" 的 Pressable） */
+function closestInteractive(target: unknown): boolean {
+  let node = target as
+    | { closest?: (selector: string) => unknown; parentElement?: unknown }
+    | null
+    | undefined;
+  // 文本节点等没有 closest，退回父元素再找
+  if (node && typeof node.closest !== "function") {
+    node = node.parentElement as typeof node;
+  }
+  if (!node || typeof node.closest !== "function") return false;
+  return Boolean(node.closest('[role="button"]'));
+}
+
+/**
+ * 给网格区域挂上项目右键菜单监听：
+ * 只在右键落在项目格子上时回调并阻止默认菜单；网格空白或空格子不接管。
+ * target 在 Web 端是 View 对应的 DOM 元素；原生端直接返回空清理函数。
+ */
+export function attachProjectContextMenu(
+  target: unknown,
+  callbacks: ProjectContextMenuCallbacks,
+): () => void {
+  if (Platform.OS !== "web" || !target) return () => {};
+  const element = target as Partial<ContextMenuTargetElement>;
+  if (
+    typeof element.addEventListener !== "function" ||
+    typeof element.removeEventListener !== "function"
+  ) {
+    return () => {};
+  }
+
+  const onContextMenu = (event: ContextMenuEventLike) => {
+    if (!closestInteractive(event.target)) return;
+    const handled = callbacks.onContextMenu({ x: event.clientX, y: event.clientY });
+    if (!handled) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  element.addEventListener("contextmenu", onContextMenu);
+  return () => {
+    element.removeEventListener?.("contextmenu", onContextMenu);
+  };
+}
+
+/**
+ * 右键菜单打开时按 Esc 关闭；只在 Web 端监听 document 捕获阶段。
+ */
+export function attachEscapeKey(isActive: () => boolean, onEscape: () => void): () => void {
+  if (Platform.OS !== "web") return () => {};
+  const document = (globalThis as { document?: KeyboardDocument }).document;
+  if (!document || typeof document.addEventListener !== "function") return () => {};
+
+  const onKeyDown = (event: KeyLikeEvent) => {
+    if (!isActive() || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    onEscape();
+  };
+
+  document.addEventListener("keydown", onKeyDown, true);
+  return () => {
+    document.removeEventListener("keydown", onKeyDown, true);
+  };
+}
+
 // 直接打字即搜索用到的浏览器事件/焦点最小形状
 interface KeyLikeEvent {
   key: string;

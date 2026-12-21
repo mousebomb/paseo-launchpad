@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  computeMenuPlacement,
+  pickFileManagerTarget,
+  resolveProjectMenuActions,
+} from "../shared/context-menu.ts";
+
+test("只有桌面端且项目属于本地主机时才显示右键菜单项", () => {
+  // Electron + 本地主机：两项都显示
+  assert.deepEqual(
+    resolveProjectMenuActions({ hasDesktopHost: true, localServerId: "host-a", hostId: "host-a" }),
+    ["openInNewWindow", "openInFileManager"],
+  );
+  // Web / 移动端没有桌面桥接：不弹菜单
+  assert.deepEqual(
+    resolveProjectMenuActions({ hasDesktopHost: false, localServerId: "host-a", hostId: "host-a" }),
+    [],
+  );
+  // 远端主机的项目不在本地打开
+  assert.deepEqual(
+    resolveProjectMenuActions({ hasDesktopHost: true, localServerId: "host-a", hostId: "host-b" }),
+    [],
+  );
+  // 本地 daemon 信息还没读到：先不弹
+  assert.deepEqual(
+    resolveProjectMenuActions({ hasDesktopHost: true, localServerId: null, hostId: "host-a" }),
+    [],
+  );
+});
+
+test("挑选本地文件管理器 target，忽略编辑器 target", () => {
+  const targets = [
+    { id: "vscode", kind: "editor" },
+    { id: "finder", kind: "file-manager" },
+    { id: "explorer", kind: "file-manager" },
+  ];
+  assert.equal(pickFileManagerTarget(targets)?.id, "finder");
+  assert.equal(pickFileManagerTarget([{ id: "vscode", kind: "editor" }]), null);
+  assert.equal(pickFileManagerTarget([]), null);
+});
+
+test("右键菜单默认出现在指针右下方", () => {
+  const placement = computeMenuPlacement({
+    pointerX: 100,
+    pointerY: 120,
+    menuWidth: 220,
+    menuHeight: 80,
+    containerWidth: 1000,
+    containerHeight: 700,
+  });
+  assert.deepEqual(placement, { left: 102, top: 122 });
+});
+
+test("右侧或下方放不下时翻到指针左上方", () => {
+  const placement = computeMenuPlacement({
+    pointerX: 950,
+    pointerY: 680,
+    menuWidth: 220,
+    menuHeight: 80,
+    containerWidth: 1000,
+    containerHeight: 700,
+  });
+  // 翻到左侧：950 - 2 - 220 = 728；翻到上方：680 - 2 - 80 = 598
+  assert.deepEqual(placement, { left: 728, top: 598 });
+});
+
+test("翻边后仍越界时夹在容器边距内", () => {
+  // 指针极靠近左上角：翻边前不会越界，但向左/向上翻后可能小于边距
+  const nearRightEdge = computeMenuPlacement({
+    pointerX: 890,
+    pointerY: 10,
+    menuWidth: 220,
+    menuHeight: 80,
+    containerWidth: 1000,
+    containerHeight: 700,
+    margin: 8,
+    gap: 2,
+  });
+  // 890 + 2 + 220 = 1112 > 992，翻到左侧 890 - 2 - 220 = 668
+  assert.deepEqual(nearRightEdge, { left: 668, top: 12 });
+
+  const nearTopLeft = computeMenuPlacement({
+    pointerX: 0,
+    pointerY: 0,
+    menuWidth: 220,
+    menuHeight: 80,
+    containerWidth: 1000,
+    containerHeight: 700,
+  });
+  assert.deepEqual(nearTopLeft, { left: 8, top: 8 });
+});
+
+test("容器比菜单还小时贴住边距不出现负坐标", () => {
+  const placement = computeMenuPlacement({
+    pointerX: 50,
+    pointerY: 50,
+    menuWidth: 220,
+    menuHeight: 80,
+    containerWidth: 180,
+    containerHeight: 60,
+    margin: 8,
+  });
+  assert.deepEqual(placement, { left: 8, top: 8 });
+});

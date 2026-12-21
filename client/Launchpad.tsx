@@ -10,11 +10,19 @@ import {
   useTranslation,
 } from "@getpaseo/plugin/client";
 import { translations } from "./i18n";
-import { Icon, ProjectIcon, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, ProjectIcon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { Animated, Easing, PanResponder, Pressable, Text, View } from "react-native";
 import type { LayoutChangeEvent } from "react-native";
+import { computeMenuPlacement, resolveProjectMenuActions } from "../shared/context-menu";
+import type { ProjectMenuAction } from "../shared/context-menu";
+import {
+  getDesktopHost,
+  openProjectInFileManager,
+  openProjectInNewWindow,
+  readLocalServerId,
+} from "./desktop";
 import {
   LAYOUT_TIERS,
   MOBILE_TIER,
@@ -33,9 +41,12 @@ import type { SwipeAxis } from "../shared/swipe";
 import { moveGridIndex } from "../shared/navigation";
 import type { GridDirection } from "../shared/navigation";
 import {
+  attachEscapeKey,
   attachNavigationKeys,
+  attachProjectContextMenu,
   attachTypeToSearch,
   attachWheelPager,
+  getClientRect,
   getTextContentWidth,
   isTextTruncated,
 } from "./web";
@@ -49,6 +60,13 @@ const OVERLAY_PILL_PADDING_H = 8;
 const OVERLAY_PILL_BORDER = 1;
 /** 文本宽度之外的胶囊额外宽度：左右内边距 + 左右边框 + 2px 取整余量 */
 const OVERLAY_PILL_CHROME = OVERLAY_PILL_PADDING_H * 2 + OVERLAY_PILL_BORDER * 2 + 2;
+
+/** 右键菜单尺寸与边距（px）：固定宽度与行高，用于打开前估算位置 */
+const MENU_WIDTH = 220;
+const MENU_ITEM_HEIGHT = 36;
+const MENU_PADDING_V = 4;
+const MENU_GAP = 2;
+const MENU_MARGIN = 8;
 
 /** 鼠标悬停时在底部显示的当前项目信息 */
 interface HoveredProject {
@@ -258,6 +276,45 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
       textAlign: "center" as const,
       minWidth: compact ? 0 : 84,
     },
+    // 右键菜单：透明遮罩铺满启动台内容区，点击任意空白处关闭
+    menuBackdrop: {
+      position: "absolute" as const,
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      zIndex: 90,
+    },
+    menu: {
+      position: "absolute" as const,
+      width: MENU_WIDTH,
+      paddingVertical: MENU_PADDING_V,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.surface1,
+      shadowColor: "#000000",
+      shadowOpacity: 0.22,
+      shadowRadius: 16,
+      shadowOffset: { width: 0, height: 8 },
+      elevation: 12,
+      zIndex: 100,
+    },
+    menuItem: {
+      height: MENU_ITEM_HEIGHT,
+      paddingHorizontal: 12,
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: 10,
+    },
+    menuItemActive: {
+      backgroundColor: theme.colors.surface2,
+    },
+    menuItemLabel: {
+      color: theme.colors.foreground,
+      fontSize: baseFont,
+      fontWeight: "500" as const,
+    },
   };
 }
 
@@ -390,6 +447,85 @@ function ProjectCell({
   );
 }
 
+/** 当前打开的右键菜单：目标项目、可用动作、相对启动台容器左上角的指针坐标与容器尺寸 */
+interface ContextMenuState {
+  projectRef: ProjectRef;
+  actions: ProjectMenuAction[];
+  x: number;
+  y: number;
+  bounds: { width: number; height: number };
+}
+
+/** 项目右键菜单浮层：透明遮罩 + 按主题色绘制的菜单卡片 */
+function ProjectContextMenu({
+  menu,
+  theme,
+  styles,
+  onClose,
+  onAction,
+}: {
+  menu: ContextMenuState;
+  theme: PluginTheme;
+  styles: LaunchpadStyles;
+  onClose: () => void;
+  onAction: (action: ProjectMenuAction, rootPath: string) => void;
+}) {
+  const { t } = useTranslation(translations);
+  const project = useProject(menu.projectRef);
+  const [activeAction, setActiveAction] = useState<ProjectMenuAction | null>(null);
+
+  // 项目快照可能刚好缺失（例如被移除），此时不显示菜单
+  if (!project) return null;
+
+  const menuHeight = MENU_PADDING_V * 2 + menu.actions.length * MENU_ITEM_HEIGHT;
+  const placement = computeMenuPlacement({
+    pointerX: menu.x,
+    pointerY: menu.y,
+    menuWidth: MENU_WIDTH,
+    menuHeight,
+    containerWidth: menu.bounds.width,
+    containerHeight: menu.bounds.height,
+    margin: MENU_MARGIN,
+    gap: MENU_GAP,
+  });
+
+  return (
+    <>
+      <Pressable focusable={false} onPress={onClose} style={styles.menuBackdrop} />
+      <View
+        accessibilityRole="menu"
+        style={[styles.menu, { left: placement.left, top: placement.top }]}
+      >
+        {menu.actions.map((action) => {
+          const label =
+            action === "openInNewWindow"
+              ? t("projectMenu.openInNewWindow")
+              : t("projectMenu.openInFileManager");
+          const iconName = action === "openInNewWindow" ? "ExternalLink" : "FolderOpen";
+          return (
+            <Pressable
+              key={action}
+              accessibilityRole="menuitem"
+              accessibilityLabel={label}
+              onHoverIn={() => setActiveAction(action)}
+              onHoverOut={() =>
+                setActiveAction((current) => (current === action ? null : current))
+              }
+              onPress={() => onAction(action, project.rootPath)}
+              style={[styles.menuItem, activeAction === action && styles.menuItemActive]}
+            >
+              <Icon name={iconName} size={16} color={theme.colors.foreground} />
+              <Text numberOfLines={1} style={styles.menuItemLabel}>
+                {label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </>
+  );
+}
+
 /**
  * 启动台整页：搜索 + 响应式分页网格 + 翻页栏。
  * 所有页横向排成一条「页面条」，翻页时整条页面滑动；
@@ -411,7 +547,30 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const [searchFocused, setSearchFocused] = useState(false);
   const searchFocusedRef = useRef(false);
   const [gridSize, setGridSize] = useState<{ width: number; height: number } | null>(null);
+  // 右键菜单状态：null 表示当前没有打开菜单
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
+  const toast = useToast();
+  // 桌面端预加载桥接只在 Electron 下存在；非桌面端保持 null，右键菜单不启用
+  const desktopHost = useMemo(() => getDesktopHost(), []);
+  // 桌面端本地 daemon 的 serverId；只有与项目 hostId 一致时才显示右键菜单
+  const [localServerId, setLocalServerId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!desktopHost) return;
+    let cancelled = false;
+    readLocalServerId(desktopHost)
+      .then((serverId) => {
+        if (!cancelled) setLocalServerId(serverId);
+      })
+      .catch(() => {
+        // 读不到本地 daemon 状态就按非本地处理，右键菜单保持隐藏
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [desktopHost]);
+
+  const screenRef = useRef<View>(null);
   const gridRef = useRef<View>(null);
   const searchInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   // 直接打字接管时，等搜索词写入后再聚焦搜索框，光标自然落在末尾
@@ -437,6 +596,9 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const visibleKeys = useMemo(() => visibleRefs.map(projectKey), [visibleRefs]);
   const selectedIndex = selectedKey ? visibleKeys.indexOf(selectedKey) : -1;
   const selectedRef = selectedIndex >= 0 ? visibleRefs[selectedIndex] : null;
+  // 右键菜单监听在 effect 中绑定，通过 ref 读取最新的选中项目
+  const selectedRefRef = useRef<ProjectRef | null>(null);
+  selectedRefRef.current = selectedRef;
 
   // 根据网格区域实际宽高选择响应式档位；首次测量前按平台给默认档位
   const tier = useMemo<LayoutTier>(() => {
@@ -606,6 +768,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     setPage(0);
     setSearchPage(0);
     setHovered(null);
+    setContextMenu(null);
     // 搜索态保持自动选中第一个结果；非搜索态清空选中
     setSelectedKey(searching ? (visibleKeys[0] ?? null) : null);
   }, [tierId, slideX]);
@@ -618,6 +781,8 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     } else {
       setPage(clamped);
     }
+    // 翻页后菜单对应的格子已离开当前页，直接关闭
+    setContextMenu(null);
     // 手动翻页时清掉旧的选中项；方向键跨页翻页时保留新页上的选中项
     if (!options?.keepSelection) {
       setSelectedKey(null);
@@ -630,6 +795,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     setQuery(text);
     setSearchPage(0);
     setHovered(null);
+    setContextMenu(null);
   };
 
   // 搜索词变化时：自动选中第一个筛选结果；清空搜索（或改词后无结果）则取消选中
@@ -696,6 +862,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     },
     onDrag: (offset) => {
       // 横向触控板：页面条实时跟随手指位移（正 offset = 朝下一页，页面向左移动）
+      setContextMenu(null);
       const width = widthRef.current;
       if (width <= 0) return;
       slideAnimRef.current?.stop();
@@ -740,6 +907,57 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const openProject = (projectRef: ProjectRef) => {
     paseo.projects.ref(projectRef).open();
   };
+
+  /** 执行项目右键菜单动作，失败时用 toast 提示 */
+  const handleProjectMenuAction = (action: ProjectMenuAction, rootPath: string) => {
+    setContextMenu(null);
+    const host = desktopHost;
+    if (!host) return;
+    const run =
+      action === "openInNewWindow"
+        ? openProjectInNewWindow(host, rootPath)
+        : openProjectInFileManager(host, rootPath);
+    run.catch(() => {
+      toast.error(
+        action === "openInNewWindow"
+          ? t("projectMenu.openInNewWindowFailed")
+          : t("projectMenu.openInFileManagerFailed"),
+      );
+    });
+  };
+
+  // 右键项目图标：仅桌面端且项目属于本地主机时弹出菜单，否则不接管默认右键
+  useEffect(() => {
+    return attachProjectContextMenu(gridRef.current, {
+      onContextMenu: ({ x, y }) => {
+        const projectRef = selectedRefRef.current;
+        if (!projectRef) return false;
+        const actions = resolveProjectMenuActions({
+          hasDesktopHost: desktopHost !== null,
+          localServerId,
+          hostId: projectRef.hostId,
+        });
+        if (actions.length === 0) return false;
+        const rect = getClientRect(screenRef.current);
+        if (!rect) return false;
+        setContextMenu({
+          projectRef,
+          actions,
+          x: x - rect.left,
+          y: y - rect.top,
+          bounds: { width: rect.width, height: rect.height },
+        });
+        return true;
+      },
+    });
+  }, [desktopHost, localServerId]);
+
+  // 右键菜单打开时按 Esc 关闭
+  const contextMenuOpen = contextMenu !== null;
+  useEffect(() => {
+    if (!contextMenuOpen) return;
+    return attachEscapeKey(() => true, () => setContextMenu(null));
+  }, [contextMenuOpen]);
 
   // 键盘导航回调放 ref 里，document 监听器只在挂载时绑定一次
   const navigationCallbacksRef = useRef<{
@@ -794,7 +1012,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   }, [hosts]);
 
   return (
-    <View style={styles.screen}>
+    <View ref={screenRef} style={styles.screen}>
       <View style={styles.header}>
         <View
           style={[
@@ -944,6 +1162,15 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
           </Pressable>
         </View>
       </View>
+      {contextMenu ? (
+        <ProjectContextMenu
+          menu={contextMenu}
+          theme={theme}
+          styles={styles}
+          onClose={() => setContextMenu(null)}
+          onAction={handleProjectMenuAction}
+        />
+      ) : null}
     </View>
   );
 }
