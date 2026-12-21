@@ -1,6 +1,10 @@
 /**
  * 滚轮 / 触控板翻页手势状态机（纯逻辑，不依赖 DOM，便于单测）。
  * client/web.ts 负责监听 DOM wheel 事件并喂给这里。
+ *
+ * 两类手势分开处理：
+ * - 竖向（鼠标滚轮、竖向双指滑动）：累计到阈值就离散翻一页，一次手势只翻一页；
+ * - 横向（触控板横向双指滑动）：持续输出位移让页面跟手拖动，手势结束再决定提交翻页还是回弹。
  */
 
 export type PageDirection = 1 | -1;
@@ -8,8 +12,12 @@ export type PageDirection = 1 | -1;
 export interface WheelPagerCallbacks {
   /** 该方向是否还有页可翻（1 下一页，-1 上一页） */
   canPage(direction: PageDirection): boolean;
-  /** 执行翻页 */
+  /** 竖向滚轮触发的离散翻页 */
   onPage(direction: PageDirection): void;
+  /** 横向拖拽实时位移（px，正 → 朝下一页）；界面用它让页面跟手 */
+  onDrag?(offset: number): void;
+  /** 横向手势结束：direction=0 回弹，±1 提交翻页；offset 为最终位移（px） */
+  onDragEnd?(direction: PageDirection | 0, offset: number): void;
 }
 
 /** 浏览器 WheelEvent 里本状态机用到的字段 */
@@ -21,8 +29,10 @@ export interface WheelDelta {
 }
 
 export interface WheelPagerOptions {
-  /** 累计滚动量（px）达到该值触发一次翻页 */
+  /** 竖向累计滚动量（px）达到该值触发一次翻页 */
   threshold?: number;
+  /** 横向拖拽位移（px）超过该值，松手时提交翻页，否则回弹 */
+  dragCommitThreshold?: number;
   /** 多久没有新事件视为手势结束（ms） */
   quietMs?: number;
 }
@@ -34,8 +44,10 @@ export interface WheelPagerMachine {
   dispose(): void;
 }
 
-/** 默认累计阈值（px） */
+/** 默认竖向翻页阈值（px） */
 export const DEFAULT_PAGE_THRESHOLD = 28;
+/** 默认横向提交翻页阈值（px） */
+export const DEFAULT_DRAG_COMMIT_THRESHOLD = 48;
 /** 默认手势结束静默时长（ms） */
 export const DEFAULT_GESTURE_QUIET_MS = 130;
 /** deltaMode = 1（按行）时每行折算的像素 */
@@ -43,46 +55,100 @@ const LINE_PIXELS = 16;
 /** deltaMode = 2（按页）时每页折算的像素 */
 const PAGE_PIXELS = 400;
 
-/**
- * 翻页节奏：
- * - 同方向的一次手势（含惯性滚动阶段）只翻一页；事件停稳超过 quietMs 后解除锁定。
- * - 锁定期间反向滚动单独累计，达到阈值立即朝反方向翻页（无需等惯性结束），
- *   解决触控板左滑后马上右滑无反应的问题。
- * - 已到首/尾页时该方向不翻页也不锁定，可立即反向滚动。
- */
+/** 当前手势类型：idle 未开始；vertical 竖向离散翻页；horizontal 横向跟手拖动 */
+type GestureMode = "idle" | "vertical" | "horizontal";
+
 export function createWheelPager(
   callbacks: WheelPagerCallbacks,
   options: WheelPagerOptions = {},
 ): WheelPagerMachine {
   const threshold = options.threshold ?? DEFAULT_PAGE_THRESHOLD;
+  const dragCommitThreshold = options.dragCommitThreshold ?? DEFAULT_DRAG_COMMIT_THRESHOLD;
   const quietMs = options.quietMs ?? DEFAULT_GESTURE_QUIET_MS;
 
-  /** 未锁定时的带符号累计量 */
+  let mode: GestureMode = "idle";
+  /** 竖向未锁定时的带符号累计量 */
   let accumulated = 0;
-  /** 已翻页后的锁定方向；null 表示未锁定 */
+  /** 竖向翻页后的锁定方向；null 表示未锁定 */
   let lockedDirection: PageDirection | null = null;
-  /** 锁定期间反向手势的带符号累计量（与 lockedDirection 反号） */
+  /** 竖向锁定期间反向滚动的带符号累计量 */
   let reverseAccumulated = 0;
+  /** 横向拖拽的带符号累计位移（px） */
+  let dragOffset = 0;
   let quietTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const reset = () => {
+  const resetState = () => {
+    mode = "idle";
     accumulated = 0;
     reverseAccumulated = 0;
     lockedDirection = null;
+    dragOffset = 0;
     quietTimer = null;
   };
 
+  /** 每次事件都续期；静默超过 quietMs 视为手势结束 */
   const scheduleEnd = () => {
     if (quietTimer !== null) clearTimeout(quietTimer);
-    quietTimer = setTimeout(reset, quietMs);
+    quietTimer = setTimeout(endGesture, quietMs);
   };
 
-  const flip = (direction: PageDirection) => {
+  /** 手势结束：横向手势在这里决定提交还是回弹，竖向只清理状态 */
+  const endGesture = () => {
+    quietTimer = null;
+    if (mode === "horizontal") {
+      const offset = dragOffset;
+      let direction: PageDirection | 0 = 0;
+      if (Math.abs(offset) >= dragCommitThreshold) {
+        direction = offset > 0 ? 1 : -1;
+      }
+      // 已到首/尾页时不能继续翻：按未达阈值处理（界面会回弹）
+      if (direction !== 0 && !callbacks.canPage(direction)) {
+        direction = 0;
+      }
+      resetState();
+      callbacks.onDragEnd?.(direction, offset);
+      return;
+    }
+    resetState();
+  };
+
+  /** 竖向离散翻页：触发回调并进入锁定，惯性滚动期间同向不再翻页 */
+  const flipVertical = (direction: PageDirection) => {
     accumulated = 0;
     reverseAccumulated = 0;
     lockedDirection = direction;
     callbacks.onPage(direction);
-    scheduleEnd();
+  };
+
+  const handleVertical = (deltaY: number) => {
+    // 已翻页、仍在当前手势的惯性阶段
+    if (lockedDirection !== null) {
+      if (deltaY * lockedDirection > 0) return; // 同向惯性：忽略
+      // 反向滚动：单独累计，够阈值就立即反向翻页（无需等惯性结束）
+      reverseAccumulated += deltaY;
+      if (Math.abs(reverseAccumulated) >= threshold) {
+        const direction: PageDirection = reverseAccumulated > 0 ? 1 : -1;
+        reverseAccumulated = 0;
+        if (!callbacks.canPage(direction)) {
+          // 反向也到边界：解除锁定，保持可响应
+          lockedDirection = null;
+          accumulated = 0;
+          return;
+        }
+        flipVertical(direction);
+      }
+      return;
+    }
+
+    accumulated += deltaY;
+    if (Math.abs(accumulated) < threshold) return;
+
+    const direction: PageDirection = accumulated > 0 ? 1 : -1;
+    accumulated = 0;
+    // 已到第一页 / 最后一页：不翻页也不锁定，反向滚动可立即响应
+    if (!callbacks.canPage(direction)) return;
+
+    flipVertical(direction);
   };
 
   const handle = (event: WheelDelta) => {
@@ -94,41 +160,26 @@ export function createWheelPager(
       event.deltaMode === 1 ? LINE_PIXELS : event.deltaMode === 2 ? PAGE_PIXELS : 1;
     const deltaX = event.deltaX * scale;
     const deltaY = event.deltaY * scale;
-    // 取主导轴：横向滑动手势看 deltaX，普通滚轮看 deltaY
-    const delta = Math.abs(deltaX) >= Math.abs(deltaY) ? deltaX : deltaY;
-    if (delta === 0) return;
+    if (deltaX === 0 && deltaY === 0) return;
 
-    // 已翻页、仍在当前手势的尾巴或惯性滚动里
-    if (lockedDirection !== null) {
-      if (delta * lockedDirection > 0) {
-        // 同向惯性：只续期锁定，丢弃这一段滚动量
-        scheduleEnd();
-        return;
-      }
-      // 反向手势：单独累计，够阈值就立刻反向翻页
-      reverseAccumulated += delta;
+    // 手势模式在第一次事件时按主导轴确定，直到静默结束前不切换
+    if (mode === "idle") {
+      mode = Math.abs(deltaX) > Math.abs(deltaY) ? "horizontal" : "vertical";
+    }
+
+    if (mode === "horizontal") {
       scheduleEnd();
-      if (Math.abs(reverseAccumulated) >= threshold) {
-        const direction: PageDirection = reverseAccumulated > 0 ? 1 : -1;
-        reverseAccumulated = 0;
-        if (!callbacks.canPage(direction)) {
-          // 反向也到边界了：解除锁定，保持可响应
-          reset();
-          return;
-        }
-        flip(direction);
-      }
+      // 横向手势中的竖向抖动不改变拖拽位移
+      if (Math.abs(deltaX) <= Math.abs(deltaY)) return;
+      dragOffset += deltaX;
+      callbacks.onDrag?.(dragOffset);
       return;
     }
 
-    accumulated += delta;
-    if (Math.abs(accumulated) < threshold) return;
-
-    const direction: PageDirection = accumulated > 0 ? 1 : -1;
-    accumulated = 0;
-    if (!callbacks.canPage(direction)) return;
-
-    flip(direction);
+    // 竖向手势：只认竖向主导的事件
+    scheduleEnd();
+    if (Math.abs(deltaX) > Math.abs(deltaY) || deltaY === 0) return;
+    handleVertical(deltaY);
   };
 
   return {

@@ -10,7 +10,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, ProjectIcon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Animated, Easing, Pressable, Text, View } from "react-native";
 import type { LayoutChangeEvent } from "react-native";
 import {
   LAYOUT_TIERS,
@@ -22,7 +22,15 @@ import {
   resolveLayoutTier,
 } from "../shared/grid";
 import type { LayoutTier } from "../shared/grid";
+import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 import { attachWheelPager } from "./web";
+
+/** 翻页滑动动画时长（ms） */
+const PAGE_SLIDE_MS = 280;
+/** 松手回弹动画时长（ms） */
+const SNAP_BACK_MS = 200;
+/** 首尾页继续拖拽时的阻尼系数（橡皮筋效果） */
+const EDGE_RESISTANCE = 0.25;
 
 /** 鼠标悬停时在底部显示的当前项目信息 */
 interface HoveredProject {
@@ -78,6 +86,15 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
     },
     grid: {
       flex: 1,
+      // 横向拖拽/滑动时裁掉溢出到相邻区域的页面
+      overflow: "hidden" as const,
+    },
+    strip: {
+      flexDirection: "row" as const,
+      height: "100%" as const,
+    },
+    page: {
+      height: "100%" as const,
     },
     row: {
       flex: 1,
@@ -252,6 +269,8 @@ function ProjectCell({
 
 /**
  * 启动台整页：搜索 + 响应式分页网格 + 翻页栏。
+ * 所有页横向排成一条「页面条」，翻页时整条页面滑动；
+ * 触控板横向手势时页面条实时跟手位移，松手再决定提交翻页或回弹。
  * 顺序完全沿用 Paseo 原生项目列表顺序（即添加时间，旧 → 新），不做二次排序。
  */
 export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
@@ -267,6 +286,8 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const [gridSize, setGridSize] = useState<{ width: number; height: number } | null>(null);
 
   const gridRef = useRef<View>(null);
+  const slideX = useRef(new Animated.Value(0)).current;
+  const slideAnimRef = useRef<Animated.CompositeAnimation | null>(null);
 
   const searching = query.trim().length > 0;
 
@@ -289,17 +310,69 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const pageSize = tier.columns * tier.rows;
   const iconSize = tier.iconSize;
   const styles = useMemo(() => buildStyles(theme, compact, tier), [theme, compact, tier]);
+  const gridWidth = gridSize?.width ?? 0;
 
   // 每页项目数随档位变化；分页结果保持原生顺序
   const pages = useMemo(() => chunkPages(visibleRefs, pageSize), [visibleRefs, pageSize]);
   const pageCount = pages.length;
   const currentPage = clampPage(searching ? searchPage : page, pageCount);
-  const rows = useMemo(
-    () => layoutPage(pages[currentPage] ?? [], tier.columns, tier.rows),
-    [pages, currentPage, tier.columns, tier.rows],
+  // 每页的固定格子布局；页数、行列数变化时才重算
+  const pageGrids = useMemo(
+    () => pages.map((pageRefs) => layoutPage(pageRefs, tier.columns, tier.rows)),
+    [pages, tier.columns, tier.rows],
   );
 
   const totalCount = allRefs.length;
+
+  // 供滚轮/触控板回调与动画 effect 读取的最新值
+  const widthRef = useRef(gridWidth);
+  const currentPageRef = useRef(currentPage);
+  const pageCountRef = useRef(pageCount);
+  const changePageRef = useRef<(next: number) => void>(() => {});
+  const prevRestRef = useRef({ page: currentPage, width: gridWidth });
+  widthRef.current = gridWidth;
+  currentPageRef.current = currentPage;
+  pageCountRef.current = pageCount;
+
+  /** 把页面条滑到 target 像素位置（target 为负的页码偏移） */
+  const runSlide = (target: number, duration: number) => {
+    slideAnimRef.current?.stop();
+    const anim = Animated.timing(slideX, {
+      toValue: target,
+      duration,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    slideAnimRef.current = anim;
+    anim.start(() => {
+      if (slideAnimRef.current === anim) slideAnimRef.current = null;
+    });
+  };
+
+  // 页码或网格宽度变化时同步页面条位置：
+  // 页码变化播放滑动动画；宽度变化（缩放窗口 / 切换档位）直接对齐，避免错位闪动
+  useEffect(() => {
+    const prev = prevRestRef.current;
+    prevRestRef.current = { page: currentPage, width: gridWidth };
+    if (gridWidth <= 0) return;
+    const target = -currentPage * gridWidth;
+    if (gridWidth !== prev.width) {
+      slideAnimRef.current?.stop();
+      slideAnimRef.current = null;
+      slideX.setValue(target);
+      return;
+    }
+    if (currentPage !== prev.page) {
+      runSlide(target, PAGE_SLIDE_MS);
+    }
+  }, [currentPage, gridWidth, slideX]);
+
+  // 卸载时停止未完成的滑动动画
+  useEffect(() => {
+    return () => {
+      slideAnimRef.current?.stop();
+    };
+  }, []);
 
   // 窗口尺寸变化导致档位切换时回到第一页，避免旧页码对应到另一批项目
   const tierId = tier.id;
@@ -319,6 +392,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     }
     setHovered(null);
   };
+  changePageRef.current = changePage;
 
   const changeQuery = (text: string) => {
     setQuery(text);
@@ -330,12 +404,6 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const canPage = (direction: 1 | -1) => {
     const target = currentPage + direction;
     return target >= 0 && target < pageCount;
-  };
-
-  /** 按方向翻一页（滚轮 / 触控板手势） */
-  const turnPage = (direction: 1 | -1) => {
-    if (!canPage(direction)) return;
-    changePage(currentPage + direction);
   };
 
   // 仅当启动台页面处于前台且聚焦时，PageUp / PageDown 才翻页
@@ -350,16 +418,57 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   });
 
   // 滚轮 / 触控板翻页：回调放 ref 里，监听器只在挂载时绑定一次
-  const wheelCallbacksRef = useRef({ canPage, turnPage });
-  wheelCallbacksRef.current = { canPage, turnPage };
+  const wheelCallbacksRef = useRef<WheelPagerCallbacks>({
+    canPage: () => false,
+    onPage: () => {},
+  });
+  wheelCallbacksRef.current = {
+    canPage: (direction) => {
+      const target = currentPage + direction;
+      return target >= 0 && target < pageCount;
+    },
+    onPage: (direction) => {
+      // 竖向滚轮：离散翻页，页码变化后由同步 effect 播放滑动动画
+      changePage(currentPage + direction);
+    },
+    onDrag: (offset) => {
+      // 横向触控板：页面条实时跟随手指位移
+      const width = widthRef.current;
+      if (width <= 0) return;
+      slideAnimRef.current?.stop();
+      slideAnimRef.current = null;
+      const basePage = currentPageRef.current;
+      const atStart = offset > 0 && basePage <= 0;
+      const atEnd = offset < 0 && basePage >= pageCountRef.current - 1;
+      // 首尾页继续拖拽时加阻尼（橡皮筋）；正常方向最多拖一页宽
+      const visual =
+        atStart || atEnd
+          ? offset * EDGE_RESISTANCE
+          : Math.max(-width, Math.min(width, offset));
+      slideX.setValue(-basePage * width + visual);
+    },
+    onDragEnd: (direction, _offset) => {
+      const width = widthRef.current;
+      if (width <= 0) return;
+      if (direction === 0) {
+        // 未达提交阈值或已到边界：回弹到当前页
+        runSlide(-currentPageRef.current * width, SNAP_BACK_MS);
+        return;
+      }
+      // 提交翻页：更新页码后由同步 effect 从当前拖拽位置继续滑到目标页
+      changePageRef.current(currentPageRef.current + direction);
+    },
+  };
   useEffect(() => {
     return attachWheelPager(gridRef.current, {
       canPage: (direction) => wheelCallbacksRef.current.canPage(direction),
-      onPage: (direction) => wheelCallbacksRef.current.turnPage(direction),
+      onPage: (direction) => wheelCallbacksRef.current.onPage(direction),
+      onDrag: (offset) => wheelCallbacksRef.current.onDrag?.(offset),
+      onDragEnd: (direction, offset) => wheelCallbacksRef.current.onDragEnd?.(direction, offset),
     });
   }, []);
 
-  /** 记录网格区域实际尺寸，用于选择响应式档位 */
+  /** 记录网格区域实际尺寸，用于响应式档位与滑动距离计算 */
   const handleGridLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
     setGridSize((prev) => {
@@ -432,28 +541,40 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
             <Text style={styles.emptyTitle}>没有匹配的项目</Text>
             <Text style={styles.emptyHint}>换个关键词，或清除搜索回到全部项目。</Text>
           </View>
-        ) : (
-          rows.map((row, rowIndex) => (
-            <View key={rowIndex} style={styles.row}>
-              {row.map((ref, colIndex) =>
-                ref ? (
-                  <ProjectCell
-                    key={`${ref.hostId}:${ref.id}`}
-                    projectRef={ref}
-                    theme={theme}
-                    styles={styles}
-                    iconSize={iconSize}
-                    hostLabel={showHosts ? (hostLabels.get(ref.hostId) ?? ref.hostId) : null}
-                    onOpen={openProject}
-                    onHover={setHovered}
-                  />
-                ) : (
-                  <View key={colIndex} style={styles.cell} />
-                ),
-              )}
-            </View>
-          ))
-        )}
+        ) : gridWidth > 0 ? (
+          // 所有页横向排成一条页面条，translateX 控制当前页
+          <Animated.View
+            style={[
+              styles.strip,
+              { width: gridWidth * pageCount, transform: [{ translateX: slideX }] },
+            ]}
+          >
+            {pageGrids.map((gridRows, pageIndex) => (
+              <View key={pageIndex} style={[styles.page, { width: gridWidth }]}>
+                {gridRows.map((row, rowIndex) => (
+                  <View key={rowIndex} style={styles.row}>
+                    {row.map((ref, colIndex) =>
+                      ref ? (
+                        <ProjectCell
+                          key={`${ref.hostId}:${ref.id}`}
+                          projectRef={ref}
+                          theme={theme}
+                          styles={styles}
+                          iconSize={iconSize}
+                          hostLabel={showHosts ? (hostLabels.get(ref.hostId) ?? ref.hostId) : null}
+                          onOpen={openProject}
+                          onHover={setHovered}
+                        />
+                      ) : (
+                        <View key={colIndex} style={styles.cell} />
+                      ),
+                    )}
+                  </View>
+                ))}
+              </View>
+            ))}
+          </Animated.View>
+        ) : null}
       </View>
 
       <View style={styles.footer}>

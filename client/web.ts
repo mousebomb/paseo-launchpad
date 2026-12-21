@@ -1,6 +1,6 @@
 import { Platform } from "react-native";
 import { createWheelPager } from "../shared/wheel-pager";
-import type { PageDirection } from "../shared/wheel-pager";
+import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 
 // 本插件不引入 DOM 类型库，这里只声明用到的浏览器事件形状
 interface WheelLikeEvent {
@@ -20,12 +20,7 @@ interface WheelTarget {
   removeEventListener(type: "wheel", listener: (event: WheelLikeEvent) => void): void;
 }
 
-export interface WheelPagerCallbacks {
-  /** 该方向是否还有页可翻（1 下一页，-1 上一页） */
-  canPage(direction: PageDirection): boolean;
-  /** 执行翻页 */
-  onPage(direction: PageDirection): void;
-}
+export type { WheelPagerCallbacks };
 
 /**
  * 给网格区域挂上滚轮 / 触控板翻页手势（节奏逻辑见 shared/wheel-pager.ts）：
