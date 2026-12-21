@@ -19,9 +19,9 @@ import {
   chunkPages,
   clampPage,
   layoutPage,
-  matchesProject,
   resolveLayoutTier,
 } from "../shared/grid";
+import { compareProjectsForQuery, scoreProject } from "../shared/fuzzy";
 import type { LayoutTier } from "../shared/grid";
 import { projectIconRadius } from "../shared/icon";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
@@ -394,14 +394,16 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
 
   // 全量项目：用于总数与空状态判断
   const allRefs = useProjects();
-  // 搜索时按显示名或路径过滤；不搜索时直接复用全量列表
-  const searchQuery = useMemo(
-    () => ({
-      where: (project: PluginProjectSnapshot) => matchesProject(project, query),
-    }),
-    [query],
-  );
-  const visibleRefs = useProjects(searching ? searchQuery : undefined);
+  // 搜索时按显示名或路径模糊过滤，并沿用 Paseo 项目选择器的得分排序
+  const searchQuery = useMemo(() => {
+    if (!searching) return undefined;
+    return {
+      where: (project: PluginProjectSnapshot) => scoreProject(project, query) !== null,
+      orderBy: (a: PluginProjectSnapshot, b: PluginProjectSnapshot) =>
+        compareProjectsForQuery(query, a, b),
+    };
+  }, [query, searching]);
+  const visibleRefs = useProjects(searchQuery);
 
   // 根据网格区域实际宽高选择响应式档位；首次测量前按平台给默认档位
   const tier = useMemo<LayoutTier>(() => {

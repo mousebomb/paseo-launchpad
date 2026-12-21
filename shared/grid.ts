@@ -70,15 +70,8 @@ export function clampPage(page: number, pageCount: number): number {
   return Math.min(Math.max(page, 0), pageCount - 1);
 }
 
-/** 判断项目是否匹配搜索词：忽略大小写和首尾空格，匹配显示名或根路径。 */
-export function matchesProject(project: SearchableProject, query: string): boolean {
-  const keyword = query.trim().toLowerCase();
-  if (!keyword) return true;
-  return (
-    project.displayName.toLowerCase().includes(keyword) ||
-    project.rootPath.toLowerCase().includes(keyword)
-  );
-}
+// 搜索匹配规则见 shared/fuzzy.ts，这里保留导出兼容原有调用方
+export { matchesProject } from "./fuzzy.ts";
 
 /**
  * 把一页的项目排成固定 rows × columns 的格子，空位用 null 占位。
