@@ -7,7 +7,9 @@ import {
   usePaseo,
   useProject,
   useProjects,
+  useTranslation,
 } from "@getpaseo/plugin/client";
+import { translations } from "./i18n";
 import { Icon, ProjectIcon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
@@ -294,6 +296,7 @@ function ProjectCell({
   onOpen: (projectRef: ProjectRef) => void;
   onHover: (project: HoveredProject | null) => void;
 }) {
+  const { t } = useTranslation(translations);
   const project = useProject(projectRef);
   // 项目名被省略号截断时，选中/悬停显示完整标题浮层；null 表示当前不显示
   const [overlayShift, setOverlayShift] = useState<number | null>(null);
@@ -338,7 +341,7 @@ function ProjectCell({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`打开 ${project.displayName}，新建工作区`}
+      accessibilityLabel={t("project.openLabel", { project: project.displayName })}
       onPress={() => onOpen(projectRef)}
       onHoverIn={onSelect}
       onFocus={onSelect}
@@ -392,6 +395,7 @@ function ProjectCell({
  * 顺序完全沿用 Paseo 原生项目列表顺序（即添加时间，旧 → 新），不做二次排序。
  */
 export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
+  const { t } = useTranslation(translations);
   const paseo = usePaseo();
   const hosts = useHosts();
   const compact = layout.compact;
@@ -717,9 +721,9 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
             ref={searchInputRef}
             value={query}
             onChangeText={changeQuery}
-            placeholder="搜索项目名称或路径…"
+            placeholder={t("search.placeholder")}
             placeholderTextColor={theme.colors.foregroundMuted}
-            accessibilityLabel="搜索项目"
+            accessibilityLabel={t("search.inputLabel")}
             autoCorrect={false}
             autoCapitalize="none"
             onFocus={() => {
@@ -735,7 +739,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
           {query.length > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="清除搜索"
+              accessibilityLabel={t("search.clearLabel")}
               hitSlop={8}
               onPress={() => changeQuery("")}
             >
@@ -744,20 +748,22 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
           ) : null}
         </View>
         <Text style={styles.count}>
-          {searching ? `找到 ${visibleRefs.length} 个` : `共 ${totalCount} 个项目`}
+          {searching
+            ? t("search.results", { count: visibleRefs.length })
+            : t("counts.projects", { count: totalCount })}
         </Text>
       </View>
 
       <View ref={gridRef} style={styles.grid} onLayout={handleGridLayout}>
         {totalCount === 0 ? (
           <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>还没有项目</Text>
-            <Text style={styles.emptyHint}>先在 Paseo 里添加项目，它们会按添加时间出现在这里。</Text>
+            <Text style={styles.emptyTitle}>{t("empty.noProjectsTitle")}</Text>
+            <Text style={styles.emptyHint}>{t("empty.noProjectsHint")}</Text>
           </View>
         ) : visibleRefs.length === 0 ? (
           <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>没有匹配的项目</Text>
-            <Text style={styles.emptyHint}>换个关键词，或清除搜索回到全部项目。</Text>
+            <Text style={styles.emptyTitle}>{t("empty.noMatchesTitle")}</Text>
+            <Text style={styles.emptyHint}>{t("empty.noMatchesHint")}</Text>
           </View>
         ) : gridWidth > 0 ? (
           // 所有页横向排成一条页面条，translateX 控制当前页
@@ -802,14 +808,12 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
 
       <View style={styles.footer}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.hint}>
-          {hovered
-            ? hovered.rootPath
-            : "点击或回车进入新建工作区 · 方向键选中 · 滚轮 / 触控板 / PageUp PageDown 翻页"}
+          {hovered ? hovered.rootPath : t("footer.hint")}
         </Text>
         <View style={styles.pager}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="上一页"
+            accessibilityLabel={t("pager.previous")}
             disabled={currentPage <= 0}
             onPress={() => changePage(currentPage - 1)}
             style={[styles.pageButton, currentPage <= 0 && styles.pageButtonDisabled]}
@@ -821,7 +825,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
               <Pressable
                 key={index}
                 accessibilityRole="button"
-                accessibilityLabel={`第 ${index + 1} 页`}
+                accessibilityLabel={t("pager.page", { page: index + 1 })}
                 hitSlop={6}
                 onPress={() => changePage(index)}
               >
@@ -830,11 +834,14 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
             ))}
           </View>
           <Text style={styles.pageLabel}>
-            {pageCount > 0 ? `第 ${currentPage + 1} / ${pageCount} 页` : "第 0 / 0 页"}
+            {t("pager.indicator", {
+              page: pageCount > 0 ? currentPage + 1 : 0,
+              pageCount,
+            })}
           </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="下一页"
+            accessibilityLabel={t("pager.next")}
             disabled={currentPage >= pageCount - 1}
             onPress={() => changePage(currentPage + 1)}
             style={[

@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "类 macOS Launchpad 的 Paseo 项目启动台插件",
+  "description": "A macOS Launchpad-style grid of large project icons with fixed pages. Click a project to go straight into the new workspace flow.",
   "files": [
     "paseo-plugin.json",
     "README.md",
