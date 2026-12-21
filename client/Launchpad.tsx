@@ -9,15 +9,20 @@ import {
   useProjects,
 } from "@getpaseo/plugin/client";
 import { Icon, ProjectIcon, TextInput } from "@getpaseo/plugin/client/ui";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import type { LayoutChangeEvent } from "react-native";
 import {
-  PAGE_SIZE,
+  LAYOUT_TIERS,
+  MOBILE_TIER,
   chunkPages,
   clampPage,
   layoutPage,
   matchesProject,
+  resolveLayoutTier,
 } from "../shared/grid";
+import type { LayoutTier } from "../shared/grid";
+import { attachWheelPager } from "./web";
 
 /** 鼠标悬停时在底部显示的当前项目信息 */
 interface HoveredProject {
@@ -25,24 +30,28 @@ interface HoveredProject {
   rootPath: string;
 }
 
-/** 单元格样式：每个格子占 1/6 宽、1/4 高，空位也保留占位以保证位置稳定 */
-function buildStyles(theme: PluginTheme, compact: boolean, iconSize: number) {
+/** 单元格样式：每个格子等宽等高铺满网格，空位也保留占位以保证位置稳定 */
+function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
   const baseFont = theme.fontSize?.base ?? 14;
-  const iconBox = iconSize + 24;
+  // 小屏档位（compact / mobile）更紧凑：图标框、间距、字号一起收一点
+  const dense = tier.iconSize <= 52;
+  const nameFont = dense ? Math.max(baseFont - 1, 11) : baseFont;
+  const nameLine = nameFont + 6;
+  const iconBox = tier.iconSize + 8;
   return {
     screen: {
       flex: 1,
       backgroundColor: theme.colors.surface0,
-      paddingHorizontal: compact ? 12 : 24,
-      paddingTop: compact ? 12 : 20,
-      paddingBottom: compact ? 8 : 16,
+      paddingHorizontal: compact ? 12 : dense ? 16 : 24,
+      paddingTop: compact ? 12 : dense ? 12 : 20,
+      paddingBottom: compact ? 8 : dense ? 10 : 16,
     },
     header: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       justifyContent: "space-between" as const,
       gap: 12,
-      marginBottom: compact ? 8 : 16,
+      marginBottom: dense ? 8 : 14,
     },
     searchBox: {
       flexDirection: "row" as const,
@@ -65,6 +74,7 @@ function buildStyles(theme: PluginTheme, compact: boolean, iconSize: number) {
     count: {
       color: theme.colors.foregroundMuted,
       fontSize: baseFont - 1,
+      flexShrink: 0,
     },
     grid: {
       flex: 1,
@@ -78,10 +88,10 @@ function buildStyles(theme: PluginTheme, compact: boolean, iconSize: number) {
       minWidth: 0,
       alignItems: "center" as const,
       justifyContent: "center" as const,
-      paddingHorizontal: 4,
+      paddingHorizontal: 2,
       paddingVertical: 4,
-      borderRadius: 16,
-      gap: compact ? 6 : 10,
+      borderRadius: dense ? 12 : 16,
+      gap: dense ? 6 : 8,
     },
     cellActive: {
       backgroundColor: theme.colors.surface1,
@@ -96,22 +106,23 @@ function buildStyles(theme: PluginTheme, compact: boolean, iconSize: number) {
       alignSelf: "stretch" as const,
       textAlign: "center" as const,
       color: theme.colors.foreground,
-      fontSize: baseFont,
+      fontSize: nameFont,
       fontWeight: "500" as const,
-      lineHeight: baseFont + 6,
+      lineHeight: nameLine,
     },
     hostLabel: {
       alignSelf: "stretch" as const,
       textAlign: "center" as const,
       color: theme.colors.foregroundMuted,
-      fontSize: Math.max(baseFont - 3, 10),
-      lineHeight: Math.max(baseFont - 1, 12),
+      fontSize: Math.max(nameFont - 2, 10),
+      lineHeight: Math.max(nameFont, 12),
     },
     empty: {
       flex: 1,
       alignItems: "center" as const,
       justifyContent: "center" as const,
       gap: 8,
+      paddingHorizontal: 24,
     },
     emptyTitle: {
       color: theme.colors.foreground,
@@ -127,8 +138,8 @@ function buildStyles(theme: PluginTheme, compact: boolean, iconSize: number) {
       flexDirection: "row" as const,
       alignItems: "center" as const,
       justifyContent: "space-between" as const,
-      gap: 16,
-      paddingTop: compact ? 8 : 12,
+      gap: dense ? 8 : 16,
+      paddingTop: dense ? 8 : 10,
       borderTopWidth: 1,
       borderTopColor: theme.colors.border,
     },
@@ -140,7 +151,7 @@ function buildStyles(theme: PluginTheme, compact: boolean, iconSize: number) {
     pager: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
-      gap: compact ? 8 : 12,
+      gap: dense ? 6 : 10,
     },
     pageButton: {
       width: 32,
@@ -170,8 +181,8 @@ function buildStyles(theme: PluginTheme, compact: boolean, iconSize: number) {
     pageLabel: {
       color: theme.colors.foregroundMuted,
       fontSize: baseFont - 1,
-      minWidth: compact ? 0 : 84,
       textAlign: "center" as const,
+      minWidth: compact ? 0 : 84,
     },
   };
 }
@@ -240,21 +251,22 @@ function ProjectCell({
 }
 
 /**
- * 启动台整页：搜索 + 固定 6 × 4 分页网格 + 翻页栏。
+ * 启动台整页：搜索 + 响应式分页网格 + 翻页栏。
  * 顺序完全沿用 Paseo 原生项目列表顺序（即添加时间，旧 → 新），不做二次排序。
  */
 export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const paseo = usePaseo();
   const hosts = useHosts();
   const compact = layout.compact;
-  const iconSize = compact ? 56 : 80;
-  const styles = useMemo(() => buildStyles(theme, compact, iconSize), [theme, compact, iconSize]);
 
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [searchPage, setSearchPage] = useState(0);
   const [hovered, setHovered] = useState<HoveredProject | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
+  const [gridSize, setGridSize] = useState<{ width: number; height: number } | null>(null);
+
+  const gridRef = useRef<View>(null);
 
   const searching = query.trim().length > 0;
 
@@ -269,13 +281,33 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   );
   const visibleRefs = useProjects(searching ? searchQuery : undefined);
 
-  // 每页固定 24 个；分页结果保持原生顺序
-  const pages = useMemo(() => chunkPages(visibleRefs, PAGE_SIZE), [visibleRefs]);
+  // 根据网格区域实际宽高选择响应式档位；首次测量前按平台给默认档位
+  const tier = useMemo<LayoutTier>(() => {
+    if (gridSize) return resolveLayoutTier(gridSize.width, gridSize.height);
+    return compact ? MOBILE_TIER : LAYOUT_TIERS[0];
+  }, [gridSize, compact]);
+  const pageSize = tier.columns * tier.rows;
+  const iconSize = tier.iconSize;
+  const styles = useMemo(() => buildStyles(theme, compact, tier), [theme, compact, tier]);
+
+  // 每页项目数随档位变化；分页结果保持原生顺序
+  const pages = useMemo(() => chunkPages(visibleRefs, pageSize), [visibleRefs, pageSize]);
   const pageCount = pages.length;
   const currentPage = clampPage(searching ? searchPage : page, pageCount);
-  const rows = useMemo(() => layoutPage(pages[currentPage] ?? []), [pages, currentPage]);
+  const rows = useMemo(
+    () => layoutPage(pages[currentPage] ?? [], tier.columns, tier.rows),
+    [pages, currentPage, tier.columns, tier.rows],
+  );
 
   const totalCount = allRefs.length;
+
+  // 窗口尺寸变化导致档位切换时回到第一页，避免旧页码对应到另一批项目
+  const tierId = tier.id;
+  useEffect(() => {
+    setPage(0);
+    setSearchPage(0);
+    setHovered(null);
+  }, [tierId]);
 
   /** 切换页码：搜索态用独立的页码，清空搜索后回到原来的页码 */
   const changePage = (next: number) => {
@@ -294,16 +326,49 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     setHovered(null);
   };
 
+  /** 该方向是否还有页可翻（滚轮 / 触控板手势与按钮共用） */
+  const canPage = (direction: 1 | -1) => {
+    const target = currentPage + direction;
+    return target >= 0 && target < pageCount;
+  };
+
+  /** 按方向翻一页（滚轮 / 触控板手势） */
+  const turnPage = (direction: 1 | -1) => {
+    if (!canPage(direction)) return;
+    changePage(currentPage + direction);
+  };
+
   // 仅当启动台页面处于前台且聚焦时，PageUp / PageDown 才翻页
   const scope = useActionScope("launchpad");
   useActionHandler("page.prev", () => changePage(currentPage - 1), {
     scope,
-    enabled: !searching && currentPage > 0,
+    enabled: currentPage > 0,
   });
   useActionHandler("page.next", () => changePage(currentPage + 1), {
     scope,
-    enabled: !searching && currentPage < pageCount - 1,
+    enabled: currentPage < pageCount - 1,
   });
+
+  // 滚轮 / 触控板翻页：回调放 ref 里，监听器只在挂载时绑定一次
+  const wheelCallbacksRef = useRef({ canPage, turnPage });
+  wheelCallbacksRef.current = { canPage, turnPage };
+  useEffect(() => {
+    return attachWheelPager(gridRef.current, {
+      canPage: (direction) => wheelCallbacksRef.current.canPage(direction),
+      onPage: (direction) => wheelCallbacksRef.current.turnPage(direction),
+    });
+  }, []);
+
+  /** 记录网格区域实际尺寸，用于选择响应式档位 */
+  const handleGridLayout = (event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setGridSize((prev) => {
+      if (prev && Math.abs(prev.width - width) < 0.5 && Math.abs(prev.height - height) < 0.5) {
+        return prev;
+      }
+      return { width, height };
+    });
+  };
 
   /** 点击项目：走原生「新建工作区」流程并预选该项目 */
   const openProject = (projectRef: ProjectRef) => {
@@ -356,7 +421,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
         </Text>
       </View>
 
-      <View style={styles.grid}>
+      <View ref={gridRef} style={styles.grid} onLayout={handleGridLayout}>
         {totalCount === 0 ? (
           <View style={styles.empty}>
             <Text style={styles.emptyTitle}>还没有项目</Text>
@@ -395,7 +460,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.hint}>
           {hovered
             ? hovered.rootPath
-            : "点击项目进入新建工作区 · PageUp / PageDown 翻页"}
+            : "点击项目进入新建工作区 · 滚轮 / 触控板 / PageUp PageDown 翻页"}
         </Text>
         <View style={styles.pager}>
           <Pressable

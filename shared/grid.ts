@@ -1,14 +1,50 @@
 /**
- * 启动台的纯计算逻辑：分页、页码钳制、搜索过滤。
+ * 启动台的纯计算逻辑：响应式档位、分页、页码钳制、搜索过滤。
  * 放在 shared/ 里是为了让屏幕组件和单元测试共用同一份实现。
  */
 
-/** 每页列数：与 Launchpad 的 6 列视觉对齐 */
-export const COLUMNS = 6;
-/** 每页行数：桌面端 6 × 4 = 24 个图标 */
-export const ROWS = 4;
-/** 每页项目数 */
-export const PAGE_SIZE = COLUMNS * ROWS;
+/** 桌面宽屏档位的列数与行数：7 × 5 = 35 个图标 */
+export const DEFAULT_COLUMNS = 7;
+export const DEFAULT_ROWS = 5;
+/** 桌面宽屏档位每页项目数 */
+export const PAGE_SIZE = DEFAULT_COLUMNS * DEFAULT_ROWS;
+
+/** 响应式布局档位：按网格区域的实际宽高从宽到窄匹配 */
+export interface LayoutTier {
+  readonly id: "wide" | "medium" | "compact" | "mobile";
+  readonly columns: number;
+  readonly rows: number;
+  /** 项目图标边长（px） */
+  readonly iconSize: number;
+  /** 进入该档位所需的最小网格宽度与高度（px）；最后兜底档位为 0 */
+  readonly minWidth: number;
+  readonly minHeight: number;
+}
+
+/**
+ * 档位表，按从宽到窄排序。
+ * 阈值按「图标 + 名称 + 上下留白」能放进一行算出来，低于阈值就降档并缩小图标。
+ */
+export const LAYOUT_TIERS: readonly LayoutTier[] = [
+  { id: "wide", columns: 7, rows: 5, iconSize: 80, minWidth: 840, minHeight: 640 },
+  { id: "medium", columns: 6, rows: 4, iconSize: 64, minWidth: 620, minHeight: 440 },
+  { id: "compact", columns: 5, rows: 4, iconSize: 48, minWidth: 460, minHeight: 360 },
+  { id: "mobile", columns: 4, rows: 5, iconSize: 40, minWidth: 0, minHeight: 0 },
+];
+
+/** 兜底档位（最小屏幕 / 首次测量前） */
+export const MOBILE_TIER = LAYOUT_TIERS[LAYOUT_TIERS.length - 1];
+
+/**
+ * 按网格区域实际宽高选择档位：取第一个宽高都满足的档位，都不满足用最小档。
+ * 宽高相等时优先更宽的档位（即两轴同时够才升级，避免高窗口宽不足时挤成一条）。
+ */
+export function resolveLayoutTier(width: number, height: number): LayoutTier {
+  for (const tier of LAYOUT_TIERS) {
+    if (width >= tier.minWidth && height >= tier.minHeight) return tier;
+  }
+  return MOBILE_TIER;
+}
 
 /** 构建过滤条件所需的项目字段子集 */
 export interface SearchableProject {
@@ -45,17 +81,21 @@ export function matchesProject(project: SearchableProject, query: string): boole
 }
 
 /**
- * 把一页的项目排成固定 ROWS × COLUMNS 的格子，空位用 null 占位。
+ * 把一页的项目排成固定 rows × columns 的格子，空位用 null 占位。
  * 固定格子数保证「第几行第几个」的位置不随每页项目数量变化。
  */
-export function layoutPage<T>(items: readonly T[]): (T | null)[][] {
-  const rows: (T | null)[][] = [];
-  for (let r = 0; r < ROWS; r++) {
+export function layoutPage<T>(
+  items: readonly T[],
+  columns = DEFAULT_COLUMNS,
+  rows = DEFAULT_ROWS,
+): (T | null)[][] {
+  const grid: (T | null)[][] = [];
+  for (let r = 0; r < rows; r++) {
     const row: (T | null)[] = [];
-    for (let c = 0; c < COLUMNS; c++) {
-      row.push(items[r * COLUMNS + c] ?? null);
+    for (let c = 0; c < columns; c++) {
+      row.push(items[r * columns + c] ?? null);
     }
-    rows.push(row);
+    grid.push(row);
   }
-  return rows;
+  return grid;
 }
