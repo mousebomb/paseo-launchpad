@@ -4,7 +4,7 @@ Launchpad is a full-screen project launcher for Paseo, modeled after the macOS L
 
 ## How it works
 
-Projects appear in the order they were added to Paseo. Wide windows show seven columns and five rows per page; smaller windows and phone-sized layouts use fewer, smaller cells. Pages never scroll: use the footer arrows, page dots, `PageUp` / `PageDown`, the mouse wheel, or a two-finger trackpad swipe to change pages. Arrow keys move the selection across the grid and `Enter` opens the selected project. Typing while focus is outside the search field moves focus to search. Search matches project names and root paths using Paseo's fuzzy ranking and selects the first match.
+Projects appear in the order they were added to Paseo. Wide windows show seven columns and five rows per page; smaller windows and phone-sized layouts use fewer, smaller cells. Pages never scroll: use the footer arrows, page dots, `PageUp` / `PageDown`, the mouse wheel, a two-finger trackpad swipe, or a touch swipe to change pages. On touch screens, a horizontal drag moves the page strip with your finger and commits or snaps back on release; a vertical swipe flips pages on release. Arrow keys move the selection across the grid and `Enter` opens the selected project. Typing while focus is outside the search field moves focus to search. Search matches project names and root paths using Paseo's fuzzy ranking and selects the first match.
 
 Launchpad is available from the sidebar, the `Cmd+Shift+L` (`Mod+Shift+L`) shortcut, and the `⌘K` command center.
 

@@ -13,7 +13,7 @@ import { translations } from "./i18n";
 import { Icon, ProjectIcon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
-import { Animated, Easing, Pressable, Text, View } from "react-native";
+import { Animated, Easing, PanResponder, Pressable, Text, View } from "react-native";
 import type { LayoutChangeEvent } from "react-native";
 import {
   LAYOUT_TIERS,
@@ -28,6 +28,8 @@ import type { LayoutTier } from "../shared/grid";
 import { projectIconRadius } from "../shared/icon";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 import { computeDragTranslateX, computeOverlayShift } from "../shared/slide";
+import { resolveSwipeAxis, resolveSwipeDirection, swipeDragOffset } from "../shared/swipe";
+import type { SwipeAxis } from "../shared/swipe";
 import { moveGridIndex } from "../shared/navigation";
 import type { GridDirection } from "../shared/navigation";
 import {
@@ -466,6 +468,11 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     (next: number, options?: { keepSelection?: boolean }) => void
   >(() => {});
   const prevRestRef = useRef({ page: currentPage, width: gridWidth });
+  const runSlideRef = useRef<(target: number, duration: number) => void>(() => {});
+  /** 当前触摸手势判定出的主轴；null 表示没有进行中的拖拽手势 */
+  const swipeAxisRef = useRef<SwipeAxis | null>(null);
+  /** 判定主轴时已经移动的位移（PanResponder 获权后会把 dx/dy 清零，这里补回起滑死区） */
+  const swipeStartRef = useRef({ dx: 0, dy: 0 });
   widthRef.current = gridWidth;
   currentPageRef.current = currentPage;
   pageCountRef.current = pageCount;
@@ -484,6 +491,85 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
       if (slideAnimRef.current === anim) slideAnimRef.current = null;
     });
   };
+  runSlideRef.current = runSlide;
+
+  // 触摸滑动翻页（移动端原生触摸，Web 触摸屏同样生效）：
+  // - 横向拖动：页面条跟手位移，松手按位移或轻扫速度提交翻页，否则回弹（边界有橡皮筋）；
+  // - 竖向滑动：松手按位移或轻扫速度直接翻页（与桌面滚轮方向一致，上滑下一页）。
+  // 仅移动超过死区且判定出主导轴后才抢占 responder，普通点击项目卡片不受影响。
+  const touchPanResponder = useMemo(() => {
+    const shouldClaim = (
+      _event: unknown,
+      gesture: { dx: number; dy: number },
+    ): boolean => {
+      if (pageCountRef.current <= 1) return false;
+      const axis = resolveSwipeAxis(gesture.dx, gesture.dy);
+      if (!axis) return false;
+      swipeAxisRef.current = axis;
+      swipeStartRef.current = { dx: gesture.dx, dy: gesture.dy };
+      return true;
+    };
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponder: shouldClaim,
+      onMoveShouldSetPanResponderCapture: shouldClaim,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_event, gesture) => {
+        if (swipeAxisRef.current !== "horizontal") return;
+        const width = widthRef.current;
+        if (width <= 0) return;
+        slideAnimRef.current?.stop();
+        slideAnimRef.current = null;
+        // 补回获权前已滑过的死区位移，页面条从手指落点连续跟手
+        const totalDx = gesture.dx + swipeStartRef.current.dx;
+        slideX.setValue(
+          computeDragTranslateX(
+            currentPageRef.current,
+            width,
+            pageCountRef.current,
+            swipeDragOffset(totalDx),
+          ),
+        );
+      },
+      onPanResponderRelease: (_event, gesture) => {
+        const axis = swipeAxisRef.current;
+        const start = swipeStartRef.current;
+        swipeAxisRef.current = null;
+        swipeStartRef.current = { dx: 0, dy: 0 };
+        if (!axis) return;
+        const direction = resolveSwipeDirection(
+          axis,
+          {
+            dx: gesture.dx + start.dx,
+            dy: gesture.dy + start.dy,
+            vx: gesture.vx,
+            vy: gesture.vy,
+          },
+          (next) => {
+            const target = currentPageRef.current + next;
+            return target >= 0 && target < pageCountRef.current;
+          },
+        );
+        if (axis === "horizontal" && direction === 0) {
+          // 未达阈值或到边界：页面条从当前拖拽位置回弹到当前页
+          const width = widthRef.current;
+          if (width > 0) runSlideRef.current(-currentPageRef.current * width, SNAP_BACK_MS);
+          return;
+        }
+        if (direction !== 0) changePageRef.current(currentPageRef.current + direction);
+      },
+      onPanResponderTerminate: () => {
+        // 手势被系统打断时同样回弹，避免页面条停在半拖拽位置
+        const axis = swipeAxisRef.current;
+        swipeAxisRef.current = null;
+        swipeStartRef.current = { dx: 0, dy: 0 };
+        if (axis !== "horizontal") return;
+        const width = widthRef.current;
+        if (width > 0) runSlideRef.current(-currentPageRef.current * width, SNAP_BACK_MS);
+      },
+    });
+  }, [slideX]);
 
   // 页码或网格宽度变化时同步页面条位置：
   // 页码变化播放滑动动画；宽度变化（缩放窗口 / 切换档位）直接对齐，避免错位闪动
@@ -754,7 +840,12 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
         </Text>
       </View>
 
-      <View ref={gridRef} style={styles.grid} onLayout={handleGridLayout}>
+      <View
+        ref={gridRef}
+        style={styles.grid}
+        onLayout={handleGridLayout}
+        {...touchPanResponder.panHandlers}
+      >
         {totalCount === 0 ? (
           <View style={styles.empty}>
             <Text style={styles.emptyTitle}>{t("empty.noProjectsTitle")}</Text>
