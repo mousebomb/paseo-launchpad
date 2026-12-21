@@ -2,6 +2,8 @@ import { Platform } from "react-native";
 import { createWheelPager } from "../shared/wheel-pager";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 import { classifyTypeToSearchKey } from "../shared/type-to-search";
+import { classifyNavigationKey } from "../shared/navigation";
+import type { GridDirection } from "../shared/navigation";
 
 // 本插件不引入 DOM 类型库，这里只声明用到的浏览器事件形状
 interface WheelLikeEvent {
@@ -153,6 +155,52 @@ export function attachTypeToSearch(callbacks: TypeToSearchCallbacks): () => void
     event.preventDefault();
     event.stopPropagation();
     callbacks.onSeed(event.key);
+  };
+
+  document.addEventListener("keydown", onKeyDown, true);
+  return () => {
+    document.removeEventListener("keydown", onKeyDown, true);
+  };
+}
+
+export interface NavigationKeyCallbacks {
+  /** 启动台屏幕当前是否处于前台且可交互 */
+  isActive: () => boolean;
+  /** 当前可编辑焦点是否就是搜索框（是则方向键/回车仍由启动台接管） */
+  isSearchInputFocused: () => boolean;
+  /** 方向键移动选中项；调用方负责更新选择与跨页翻页 */
+  onMove: (direction: GridDirection) => void;
+  /** 回车打开选中项；返回是否确实打开了项目（决定是否拦截默认行为） */
+  onConfirm: () => boolean;
+}
+
+/**
+ * 键盘导航：上下左右移动选中项，回车打开选中项。
+ * 挂在 document 捕获阶段，焦点在项目格子或搜索框时都能生效；
+ * 焦点在其它可编辑控件时让给控件自己处理。原生端返回空清理函数。
+ */
+export function attachNavigationKeys(callbacks: NavigationKeyCallbacks): () => void {
+  if (Platform.OS !== "web") return () => {};
+  const document = (globalThis as { document?: KeyboardDocument }).document;
+  if (!document || typeof document.addEventListener !== "function") return () => {};
+
+  const onKeyDown = (event: KeyLikeEvent) => {
+    if (!callbacks.isActive()) return;
+    if (isEditableFocused(document) && !callbacks.isSearchInputFocused()) return;
+    const action = classifyNavigationKey(event);
+    if (!action) return;
+    if (action === "confirm") {
+      // IME 组字中的回车留给输入法上屏；没有选中项时不拦截
+      if (callbacks.onConfirm()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+    // 方向键：阻止搜索框移动光标 / 页面滚动，统一由启动台移动选中项
+    event.preventDefault();
+    event.stopPropagation();
+    callbacks.onMove(action);
   };
 
   document.addEventListener("keydown", onKeyDown, true);

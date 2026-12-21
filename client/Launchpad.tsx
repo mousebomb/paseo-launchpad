@@ -26,7 +26,15 @@ import type { LayoutTier } from "../shared/grid";
 import { projectIconRadius } from "../shared/icon";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 import { computeDragTranslateX, computeOverlayShift } from "../shared/slide";
-import { attachTypeToSearch, attachWheelPager, getTextContentWidth, isTextTruncated } from "./web";
+import { moveGridIndex } from "../shared/navigation";
+import type { GridDirection } from "../shared/navigation";
+import {
+  attachNavigationKeys,
+  attachTypeToSearch,
+  attachWheelPager,
+  getTextContentWidth,
+  isTextTruncated,
+} from "./web";
 
 /** 翻页滑动动画时长（ms） */
 const PAGE_SLIDE_MS = 280;
@@ -251,6 +259,11 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
 
 type LaunchpadStyles = ReturnType<typeof buildStyles>;
 
+/** 项目在列表中的唯一标识，与 React key 共用 */
+function projectKey(ref: ProjectRef): string {
+  return `${ref.hostId}:${ref.id}`;
+}
+
 /** 单个项目格子：读取项目快照并渲染大图标 + 名称 */
 function ProjectCell({
   projectRef,
@@ -261,6 +274,8 @@ function ProjectCell({
   columns,
   columnIndex,
   gridWidth,
+  selected,
+  onSelect,
   onOpen,
   onHover,
 }: {
@@ -273,56 +288,61 @@ function ProjectCell({
   columns: number;
   columnIndex: number;
   gridWidth: number;
+  /** 是否当前选中（鼠标悬停或键盘方向键选中） */
+  selected: boolean;
+  onSelect: () => void;
   onOpen: (projectRef: ProjectRef) => void;
   onHover: (project: HoveredProject | null) => void;
 }) {
   const project = useProject(projectRef);
-  const [active, setActive] = useState(false);
-  // 项目名被省略号截断时，hover/聚焦显示完整标题浮层；null 表示当前不显示
+  // 项目名被省略号截断时，选中/悬停显示完整标题浮层；null 表示当前不显示
   const [overlayShift, setOverlayShift] = useState<number | null>(null);
   const nameRef = useRef<ComponentRef<typeof Text>>(null);
+
+  // 成为选中项时测量标题是否真的被截断（Web 端比较 scrollWidth 与 clientWidth）
+  useEffect(() => {
+    if (!selected || !project) {
+      setOverlayShift(null);
+      return;
+    }
+    if (!isTextTruncated(nameRef.current)) {
+      setOverlayShift(null);
+      return;
+    }
+    // 用完整单行文本宽度估算胶囊宽度，再算出不超出网格左右边界的水平平移量
+    const textWidth = getTextContentWidth(nameRef.current);
+    const pillWidth = textWidth > 0 ? textWidth + OVERLAY_PILL_CHROME : 0;
+    const cellWidth = columns > 0 ? gridWidth / columns : 0;
+    const centerX = (columnIndex + 0.5) * cellWidth;
+    setOverlayShift(
+      pillWidth > 0 && gridWidth > 0
+        ? computeOverlayShift(centerX, pillWidth, gridWidth)
+        : 0,
+    );
+  }, [selected, columns, columnIndex, gridWidth, project?.displayName]);
+
+  // 选中项变化时同步底栏显示的完整路径
+  useEffect(() => {
+    if (!selected || !project) return;
+    onHover(project);
+    return () => onHover(null);
+  }, [selected, project, onHover]);
 
   // 项目快照可能暂时缺失（例如刚移除），保留空位避免布局跳动
   if (!project) {
     return <View style={styles.cell} />;
   }
 
-  const activate = () => {
-    setActive(true);
-    // 进入格子时测量标题文本是否真的被截断（Web 端比较 scrollWidth 与 clientWidth）
-    if (!isTextTruncated(nameRef.current)) {
-      setOverlayShift(null);
-    } else {
-      // 用完整单行文本宽度估算胶囊宽度，再算出不超出网格左右边界的水平平移量
-      const textWidth = getTextContentWidth(nameRef.current);
-      const pillWidth = textWidth > 0 ? textWidth + OVERLAY_PILL_CHROME : 0;
-      const cellWidth = columns > 0 ? gridWidth / columns : 0;
-      const centerX = (columnIndex + 0.5) * cellWidth;
-      setOverlayShift(
-        pillWidth > 0 && gridWidth > 0
-          ? computeOverlayShift(centerX, pillWidth, gridWidth)
-          : 0,
-      );
-    }
-    onHover(project);
-  };
-  const deactivate = () => {
-    setActive(false);
-    setOverlayShift(null);
-    onHover(null);
-  };
-  const showFullTitle = active && overlayShift !== null;
+  const showFullTitle = selected && overlayShift !== null;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`打开 ${project.displayName}，新建工作区`}
       onPress={() => onOpen(projectRef)}
-      onHoverIn={activate}
-      onHoverOut={deactivate}
-      onFocus={activate}
-      onBlur={deactivate}
-      style={[styles.cell, active && styles.cellActive, showFullTitle && styles.cellRaised]}
+      onHoverIn={onSelect}
+      onFocus={onSelect}
+      style={[styles.cell, selected && styles.cellActive, showFullTitle && styles.cellRaised]}
     >
       <View style={styles.iconBox}>
         <View style={styles.iconClip}>
@@ -380,7 +400,10 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const [page, setPage] = useState(0);
   const [searchPage, setSearchPage] = useState(0);
   const [hovered, setHovered] = useState<HoveredProject | null>(null);
+  // 当前选中的项目 key（鼠标悬停或键盘方向键共用同一份选中态）
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
+  const searchFocusedRef = useRef(false);
   const [gridSize, setGridSize] = useState<{ width: number; height: number } | null>(null);
 
   const gridRef = useRef<View>(null);
@@ -404,6 +427,10 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     };
   }, [query, searching]);
   const visibleRefs = useProjects(searchQuery);
+  // 可见项目的唯一 key 列表，与当前分页一一对应，用于键盘选中定位
+  const visibleKeys = useMemo(() => visibleRefs.map(projectKey), [visibleRefs]);
+  const selectedIndex = selectedKey ? visibleKeys.indexOf(selectedKey) : -1;
+  const selectedRef = selectedIndex >= 0 ? visibleRefs[selectedIndex] : null;
 
   // 根据网格区域实际宽高选择响应式档位；首次测量前按平台给默认档位
   const tier = useMemo<LayoutTier>(() => {
@@ -431,7 +458,9 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const widthRef = useRef(gridWidth);
   const currentPageRef = useRef(currentPage);
   const pageCountRef = useRef(pageCount);
-  const changePageRef = useRef<(next: number) => void>(() => {});
+  const changePageRef = useRef<
+    (next: number, options?: { keepSelection?: boolean }) => void
+  >(() => {});
   const prevRestRef = useRef({ page: currentPage, width: gridWidth });
   widthRef.current = gridWidth;
   currentPageRef.current = currentPage;
@@ -487,17 +516,23 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     setPage(0);
     setSearchPage(0);
     setHovered(null);
+    // 搜索态保持自动选中第一个结果；非搜索态清空选中
+    setSelectedKey(searching ? (visibleKeys[0] ?? null) : null);
   }, [tierId, slideX]);
 
   /** 切换页码：搜索态用独立的页码，清空搜索后回到原来的页码 */
-  const changePage = (next: number) => {
+  const changePage = (next: number, options?: { keepSelection?: boolean }) => {
     const clamped = clampPage(next, pageCount);
     if (searching) {
       setSearchPage(clamped);
     } else {
       setPage(clamped);
     }
-    setHovered(null);
+    // 手动翻页时清掉旧的选中项；方向键跨页翻页时保留新页上的选中项
+    if (!options?.keepSelection) {
+      setSelectedKey(null);
+      setHovered(null);
+    }
   };
   changePageRef.current = changePage;
 
@@ -506,6 +541,13 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     setSearchPage(0);
     setHovered(null);
   };
+
+  // 搜索词变化时：自动选中第一个筛选结果；清空搜索（或改词后无结果）则取消选中
+  useEffect(() => {
+    setSelectedKey(searching ? (visibleKeys[0] ?? null) : null);
+    // 只在搜索词变化时重置，不随项目列表后台刷新重置用户的方向键选择
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
 
   /** 该方向是否还有页可翻（滚轮 / 触控板手势与按钮共用） */
   const canPage = (direction: 1 | -1) => {
@@ -609,6 +651,50 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     paseo.projects.ref(projectRef).open();
   };
 
+  // 键盘导航回调放 ref 里，document 监听器只在挂载时绑定一次
+  const navigationCallbacksRef = useRef<{
+    onMove: (direction: GridDirection) => void;
+    onConfirm: () => boolean;
+  }>({
+    onMove: () => {},
+    onConfirm: () => false,
+  });
+  navigationCallbacksRef.current = {
+    onMove: (direction) => {
+      const count = visibleRefs.length;
+      if (count === 0) return;
+      const currentIndex = selectedKey ? visibleKeys.indexOf(selectedKey) : -1;
+      // 首次按方向键时从当前页第一个项目开始选；否则按矩阵方向移动
+      const nextIndex =
+        currentIndex < 0
+          ? Math.min(currentPage * pageSize, count - 1)
+          : moveGridIndex(currentIndex, direction, tier.columns, count);
+      const nextKey = visibleKeys[nextIndex];
+      if (!nextKey || nextIndex === currentIndex) return;
+      setSelectedKey(nextKey);
+      // 选中项跨页时自动翻到对应页，并保留选中态
+      const targetPage = Math.floor(nextIndex / pageSize);
+      if (targetPage !== currentPage) {
+        changePageRef.current(targetPage, { keepSelection: true });
+      }
+    },
+    onConfirm: () => {
+      if (!selectedRef) return false;
+      openProject(selectedRef);
+      return true;
+    },
+  };
+
+  // 方向键切换选中项、回车打开选中项；焦点在搜索框时同样生效
+  useEffect(() => {
+    return attachNavigationKeys({
+      isActive: () => scopeActiveRef.current,
+      isSearchInputFocused: () => searchFocusedRef.current,
+      onMove: (direction) => navigationCallbacksRef.current.onMove(direction),
+      onConfirm: () => navigationCallbacksRef.current.onConfirm(),
+    });
+  }, []);
+
   // 多主机时给每个项目标注所属主机
   const showHosts = hosts.length > 1;
   const hostLabels = useMemo(() => {
@@ -636,8 +722,14 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
             accessibilityLabel="搜索项目"
             autoCorrect={false}
             autoCapitalize="none"
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
+            onFocus={() => {
+              searchFocusedRef.current = true;
+              setSearchFocused(true);
+            }}
+            onBlur={() => {
+              searchFocusedRef.current = false;
+              setSearchFocused(false);
+            }}
             style={styles.searchInput}
           />
           {query.length > 0 ? (
@@ -682,7 +774,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
                     {row.map((ref, colIndex) =>
                       ref ? (
                         <ProjectCell
-                          key={`${ref.hostId}:${ref.id}`}
+                          key={projectKey(ref)}
                           projectRef={ref}
                           theme={theme}
                           styles={styles}
@@ -691,6 +783,8 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
                           columns={tier.columns}
                           columnIndex={colIndex}
                           gridWidth={gridWidth}
+                          selected={selectedKey === projectKey(ref)}
+                          onSelect={() => setSelectedKey(projectKey(ref))}
                           onOpen={openProject}
                           onHover={setHovered}
                         />
@@ -710,7 +804,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
         <Text numberOfLines={1} ellipsizeMode="tail" style={styles.hint}>
           {hovered
             ? hovered.rootPath
-            : "点击项目进入新建工作区 · 滚轮 / 触控板 / PageUp PageDown 翻页"}
+            : "点击或回车进入新建工作区 · 方向键选中 · 滚轮 / 触控板 / PageUp PageDown 翻页"}
         </Text>
         <View style={styles.pager}>
           <Pressable
