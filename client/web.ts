@@ -42,6 +42,16 @@ export function isTextTruncated(target: unknown): boolean {
 }
 
 /**
+ * 读取文本元素的完整单行内容宽度（不受省略号裁剪影响，即 scrollWidth）。
+ * 用于估算悬停完整标题胶囊的宽度；非 Web 端返回 0。
+ */
+export function getTextContentWidth(target: unknown): number {
+  if (Platform.OS !== "web" || !target) return 0;
+  const element = target as TextMeasureTarget;
+  return typeof element.scrollWidth === "number" ? element.scrollWidth : 0;
+}
+
+/**
  * 给网格区域挂上滚轮 / 触控板翻页手势（节奏逻辑见 shared/wheel-pager.ts）：
  * - 鼠标滚轮：向下滚 → 下一页，向上滚 → 上一页
  * - 触控板横向双指滑动：向左滑（内容前进）→ 下一页，向右滑 → 上一页

@@ -24,13 +24,18 @@ import {
 } from "../shared/grid";
 import type { LayoutTier } from "../shared/grid";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
-import { computeDragTranslateX } from "../shared/slide";
-import { attachWheelPager, isTextTruncated } from "./web";
+import { computeDragTranslateX, computeOverlayShift } from "../shared/slide";
+import { attachWheelPager, getTextContentWidth, isTextTruncated } from "./web";
 
 /** 翻页滑动动画时长（ms） */
 const PAGE_SLIDE_MS = 280;
 /** 松手回弹动画时长（ms） */
 const SNAP_BACK_MS = 200;
+/** 悬停完整标题胶囊的水平内边距与边框宽度（px） */
+const OVERLAY_PILL_PADDING_H = 8;
+const OVERLAY_PILL_BORDER = 1;
+/** 文本宽度之外的胶囊额外宽度：左右内边距 + 左右边框 + 2px 取整余量 */
+const OVERLAY_PILL_CHROME = OVERLAY_PILL_PADDING_H * 2 + OVERLAY_PILL_BORDER * 2 + 2;
 
 /** 鼠标悬停时在底部显示的当前项目信息 */
 interface HoveredProject {
@@ -150,10 +155,10 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
     },
     nameOverlayPill: {
       flexShrink: 0,
-      paddingHorizontal: 8,
+      paddingHorizontal: OVERLAY_PILL_PADDING_H,
       paddingVertical: 1,
       borderRadius: 8,
-      borderWidth: 1,
+      borderWidth: OVERLAY_PILL_BORDER,
       backgroundColor: theme.colors.surface1,
       borderColor: theme.colors.border,
     },
@@ -243,6 +248,9 @@ function ProjectCell({
   styles,
   iconSize,
   hostLabel,
+  columns,
+  columnIndex,
+  gridWidth,
   onOpen,
   onHover,
 }: {
@@ -251,13 +259,17 @@ function ProjectCell({
   styles: LaunchpadStyles;
   iconSize: number;
   hostLabel: string | null;
+  /** 当前档位列数、本格列索引与网格总宽度，用于把靠边标题胶囊夹回屏幕内 */
+  columns: number;
+  columnIndex: number;
+  gridWidth: number;
   onOpen: (projectRef: ProjectRef) => void;
   onHover: (project: HoveredProject | null) => void;
 }) {
   const project = useProject(projectRef);
   const [active, setActive] = useState(false);
-  // 项目名被省略号截断时，hover/聚焦显示完整标题浮层
-  const [truncated, setTruncated] = useState(false);
+  // 项目名被省略号截断时，hover/聚焦显示完整标题浮层；null 表示当前不显示
+  const [overlayShift, setOverlayShift] = useState<number | null>(null);
   const nameRef = useRef<ComponentRef<typeof Text>>(null);
 
   // 项目快照可能暂时缺失（例如刚移除），保留空位避免布局跳动
@@ -266,16 +278,30 @@ function ProjectCell({
   }
 
   const activate = () => {
-    // 进入格子时测量标题文本是否真的被截断（Web 端比较 scrollWidth 与 clientWidth）
-    setTruncated(isTextTruncated(nameRef.current));
     setActive(true);
+    // 进入格子时测量标题文本是否真的被截断（Web 端比较 scrollWidth 与 clientWidth）
+    if (!isTextTruncated(nameRef.current)) {
+      setOverlayShift(null);
+    } else {
+      // 用完整单行文本宽度估算胶囊宽度，再算出不超出网格左右边界的水平平移量
+      const textWidth = getTextContentWidth(nameRef.current);
+      const pillWidth = textWidth > 0 ? textWidth + OVERLAY_PILL_CHROME : 0;
+      const cellWidth = columns > 0 ? gridWidth / columns : 0;
+      const centerX = (columnIndex + 0.5) * cellWidth;
+      setOverlayShift(
+        pillWidth > 0 && gridWidth > 0
+          ? computeOverlayShift(centerX, pillWidth, gridWidth)
+          : 0,
+      );
+    }
     onHover(project);
   };
   const deactivate = () => {
     setActive(false);
+    setOverlayShift(null);
     onHover(null);
   };
-  const showFullTitle = active && truncated;
+  const showFullTitle = active && overlayShift !== null;
 
   return (
     <Pressable
@@ -302,7 +328,15 @@ function ProjectCell({
         </Text>
         {showFullTitle ? (
           <View pointerEvents="none" style={styles.nameOverlayWrap}>
-            <View style={styles.nameOverlayPill}>
+            <View
+              style={[
+                styles.nameOverlayPill,
+                // 靠边时整体向内平移，允许不再居中对齐图标，保证文字不被网格裁剪
+                overlayShift !== null && overlayShift !== 0
+                  ? { transform: [{ translateX: overlayShift }] }
+                  : null,
+              ]}
+            >
               <Text numberOfLines={1} style={styles.name}>
                 {project.displayName}
               </Text>
@@ -612,6 +646,9 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
                           styles={styles}
                           iconSize={iconSize}
                           hostLabel={showHosts ? (hostLabels.get(ref.hostId) ?? ref.hostId) : null}
+                          columns={tier.columns}
+                          columnIndex={colIndex}
+                          gridWidth={gridWidth}
                           onOpen={openProject}
                           onHover={setHovered}
                         />

@@ -36,3 +36,30 @@ export function computeDragTranslateX(
   // 朝下一页（visual > 0）时 translateX 更负，页面条向左移动
   return base - visual;
 }
+
+/** 悬停完整标题胶囊与网格左右边缘保持的最小间距（px） */
+export const OVERLAY_EDGE_MARGIN = 8;
+
+/**
+ * 计算完整标题胶囊的水平平移量。
+ * 默认以图标中心居中；靠左/右边缘放不下时整体向网格内平移（允许不再居中于图标），
+ * 保证胶囊边界留在可视区域内。
+ * @param centerX 图标中心相对网格左边缘的 x（px）
+ * @param pillWidth 胶囊总宽度（px）
+ * @param gridWidth 网格区域宽度（px）
+ * @returns 施加在胶囊上的 translateX 平移量（px）
+ */
+export function computeOverlayShift(
+  centerX: number,
+  pillWidth: number,
+  gridWidth: number,
+): number {
+  if (gridWidth <= 0 || pillWidth <= 0) return 0;
+  const centeredLeft = centerX - pillWidth / 2;
+  const minLeft = OVERLAY_EDGE_MARGIN;
+  const maxLeft = gridWidth - OVERLAY_EDGE_MARGIN - pillWidth;
+  // 胶囊比可用宽度还宽（极端长标题）时贴左安全边距，尽量多显示
+  const clampedLeft =
+    maxLeft < minLeft ? minLeft : Math.min(Math.max(centeredLeft, minLeft), maxLeft);
+  return clampedLeft - centeredLeft;
+}
