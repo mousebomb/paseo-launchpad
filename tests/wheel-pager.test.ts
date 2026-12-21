@@ -169,29 +169,80 @@ test("横向拖到首/尾页边界：松手按回弹处理（不提交越界翻�
   h.machine.dispose();
 });
 
-test("手势模式按首次主导轴确定：横向手势中的竖向抖动不改变拖拽位移", async () => {
+test("横向手势已确定后，竖向抖动事件里的横向分量仍然累计", async () => {
   const h = harness({ pageCount: 5, startPage: 2, quietMs: 16 });
-  h.machine.handle(px(30, 0)); // 横向手势开始
-  h.machine.handle(px(4, 25)); // 竖向主导的抖动：忽略
+  h.machine.handle(px(30, 0)); // 累计判定为横向手势
   assert.deepEqual(h.drags, [30]);
-  h.machine.handle(px(10, 0)); // 横向位移继续累计
-  assert.deepEqual(h.drags, [30, 40]);
+  h.machine.handle(px(4, 25)); // 竖向分量更大，但 deltaX=4 仍计入拖拽
+  assert.deepEqual(h.drags, [30, 34]);
+  h.machine.handle(px(10, 0));
+  assert.deepEqual(h.drags, [30, 34, 44]);
   await wait(40);
-  assert.deepEqual(h.dragEnds, [{ direction: 0, offset: 40 }]);
+  assert.deepEqual(h.dragEnds, [{ direction: 0, offset: 44 }]);
   h.machine.dispose();
 });
 
-test("竖向翻页后的横向事件被忽略；静默后新的横向手势恢复跟手", async () => {
+test("竖向翻页后立刻横向滑动：达到 8px 即切换为横向拖拽，不吞掉整段手势", async () => {
   const h = harness({ pageCount: 5, startPage: 0, quietMs: 16 });
   h.machine.handle(px(0, 100)); // 竖向翻页并锁定
-  h.machine.handle(px(100, 0)); // 锁定期间横向事件忽略
-  assert.deepEqual(h.drags, []);
   assert.deepEqual(h.pages, [1]);
 
+  h.machine.handle(px(4, 0)); // 横向输入累计 4px，未到切换阈值
+  assert.deepEqual(h.drags, []);
+  h.machine.handle(px(4, 0)); // 累计 8px → 切换为横向拖拽
+  assert.deepEqual(h.drags, [8]);
+  h.machine.handle(px(0, 10)); // 原方向的竖向惯性（无横向位移）不影响拖拽
+  assert.deepEqual(h.drags, [8]);
+  h.machine.handle(px(30, 0)); // 继续横向跟手
+  h.machine.handle(px(20, 0));
+  assert.deepEqual(h.drags, [8, 38, 58]);
+
   await wait(40);
-  h.machine.handle(px(30, 0));
-  assert.deepEqual(h.drags, [30]);
+  assert.deepEqual(h.dragEnds, [{ direction: 1, offset: 58 }]);
+  assert.equal(h.current(), 2);
+  h.machine.dispose();
+});
+
+test("横向手势已确定后无条件累计 deltaX，夹带竖向抖动也不丢位移", async () => {
+  const h = harness({ pageCount: 5, startPage: 2, quietMs: 16 });
+  h.machine.handle(px(20, 0)); // 判定为横向
+  assert.deepEqual(h.drags, [20]);
+  // 竖向分量占优的事件：deltaX 仍要累计，不能整事件丢弃
+  h.machine.handle(px(5, 12));
+  assert.deepEqual(h.drags, [20, 25]);
+  h.machine.handle(px(10, 0));
+  assert.deepEqual(h.drags, [20, 25, 35]);
   await wait(40);
-  assert.deepEqual(h.dragEnds, [{ direction: 0, offset: 30 }]);
+  assert.deepEqual(h.dragEnds, [{ direction: 0, offset: 35 }]);
+  h.machine.dispose();
+});
+
+test("主轴按累计量判定并带死区：首个竖向噪声事件不会把横滑判成竖向", async () => {
+  const h = harness({ pageCount: 5, startPage: 2, quietMs: 16 });
+  h.machine.handle(px(0, 2)); // 总和 2px < 6px 死区，先不判定
+  assert.deepEqual(h.drags, []);
+  assert.deepEqual(h.pages, []);
+  h.machine.handle(px(10, 1)); // 累计横向 10、竖向 3 → 判为横向，且带上判定前的位移
+  assert.deepEqual(h.drags, [10]);
+  await wait(40);
+  assert.deepEqual(h.dragEnds, [{ direction: 0, offset: 10 }]);
+  h.machine.dispose();
+});
+
+test("斜向抖动（两轴接近）继续累计，主导轴明显后再判定", async () => {
+  const h = harness({ pageCount: 5, startPage: 2, quietMs: 16 });
+  h.machine.handle(px(4, 4)); // 总和 8px 已过死区，但两轴一样大 → 继续观察
+  assert.deepEqual(h.drags, []);
+  h.machine.handle(px(6, 0)); // 累计横向 10、竖向 4 → 判为横向
+  assert.deepEqual(h.drags, [10]);
+  h.machine.dispose();
+});
+
+test("主轴判为竖向时保留判定前的累计位移，且竖向累计不会丢失", () => {
+  const h = harness({ pageCount: 5, startPage: 0 });
+  h.machine.handle(px(1, 3)); // 总和 4px < 6px 死区，未判定
+  assert.deepEqual(h.pages, []);
+  h.machine.handle(px(0, 27)); // 竖向累计 30px ≥ 28px → 翻到下一页
+  assert.deepEqual(h.pages, [1]);
   h.machine.dispose();
 });

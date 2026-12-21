@@ -66,9 +66,11 @@ index.client.tsx      # 注册页面、侧边栏入口、动作、快捷键、�
 client/Launchpad.tsx  # 启动台界面
 client/web.ts         # Web 端滚轮 / 触控板翻页手势（唯一接触浏览器 API 的文件）
 shared/grid.ts        # 纯函数：响应式档位、分页、页码钳制、搜索过滤、固定网格排布
+shared/slide.ts       # 纯函数：横向拖拽时的 translateX 位移（含首尾页橡皮筋）
 shared/wheel-pager.ts # 纯状态机：竖向离散翻页、横向跟手拖动与松手提交/回弹
 tests/grid.test.ts    # grid.ts 单元测试（node:test）
-tests/wheel-pager.test.ts # 翻页手势状态机单元测试
+tests/slide.test.ts   # 页面条拖拽位移符号与橡皮筋单元测试
+tests/wheel-pager.test.ts # 翻页手势状态机单元测试（含主轴判定、反向切换）
 ```
 
 ## 已知限制（来自插件 API）

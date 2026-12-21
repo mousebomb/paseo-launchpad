@@ -54,9 +54,21 @@ export const DEFAULT_GESTURE_QUIET_MS = 130;
 const LINE_PIXELS = 16;
 /** deltaMode = 2（按页）时每页折算的像素 */
 const PAGE_PIXELS = 400;
+/** 未判定主轴前，两轴累计位移之和至少达到该值才判定，避免首个抖动事件带偏整个手势 */
+const AXIS_DECISION_PX = 6;
+/** 判定主轴时主导轴至少要是另一轴的这么多倍（滞回，斜向抖动不会来回切） */
+const AXIS_DOMINANCE = 1.2;
+/** 竖向翻页锁定后，横向输入累计达到该值才切换为横向拖拽（防止零碎噪声误切） */
+const HORIZONTAL_SWITCH_PX = 8;
 
-/** 当前手势类型：idle 未开始；vertical 竖向离散翻页；horizontal 横向跟手拖动 */
-type GestureMode = "idle" | "vertical" | "horizontal";
+/**
+ * 当前手势状态：
+ * - idle：没有进行中的手势
+ * - undecided：刚收到事件，尚在累计判断主轴
+ * - vertical：竖向离散翻页（含翻页后的惯性锁定阶段）
+ * - horizontal：横向跟手拖动
+ */
+type GestureMode = "idle" | "undecided" | "vertical" | "horizontal";
 
 export function createWheelPager(
   callbacks: WheelPagerCallbacks,
@@ -67,21 +79,34 @@ export function createWheelPager(
   const quietMs = options.quietMs ?? DEFAULT_GESTURE_QUIET_MS;
 
   let mode: GestureMode = "idle";
+  /** 未判定主轴期间两轴的绝对位移累计 */
+  let axisX = 0;
+  let axisY = 0;
+  /** 未判定主轴期间两轴的带符号位移累计 */
+  let pendingDx = 0;
+  let pendingDy = 0;
   /** 竖向未锁定时的带符号累计量 */
   let accumulated = 0;
   /** 竖向翻页后的锁定方向；null 表示未锁定 */
   let lockedDirection: PageDirection | null = null;
   /** 竖向锁定期间反向滚动的带符号累计量 */
   let reverseAccumulated = 0;
+  /** 竖向锁定期间横向输入的带符号累计量（达到阈值就切换为横向拖拽） */
+  let horizontalSwitch = 0;
   /** 横向拖拽的带符号累计位移（px） */
   let dragOffset = 0;
   let quietTimer: ReturnType<typeof setTimeout> | null = null;
 
   const resetState = () => {
     mode = "idle";
+    axisX = 0;
+    axisY = 0;
+    pendingDx = 0;
+    pendingDy = 0;
     accumulated = 0;
     reverseAccumulated = 0;
     lockedDirection = null;
+    horizontalSwitch = 0;
     dragOffset = 0;
     quietTimer = null;
   };
@@ -92,7 +117,7 @@ export function createWheelPager(
     quietTimer = setTimeout(endGesture, quietMs);
   };
 
-  /** 手势结束：横向手势在这里决定提交还是回弹，竖向只清理状态 */
+  /** 手势结束：横向手势在这里决定提交还是回弹，其它状态只清理 */
   const endGesture = () => {
     quietTimer = null;
     if (mode === "horizontal") {
@@ -120,6 +145,7 @@ export function createWheelPager(
     callbacks.onPage(direction);
   };
 
+  /** 处理一单位竖向位移（可由 pendingDy 回放，此时传 0） */
   const handleVertical = (deltaY: number) => {
     // 已翻页、仍在当前手势的惯性阶段
     if (lockedDirection !== null) {
@@ -160,26 +186,79 @@ export function createWheelPager(
       event.deltaMode === 1 ? LINE_PIXELS : event.deltaMode === 2 ? PAGE_PIXELS : 1;
     const deltaX = event.deltaX * scale;
     const deltaY = event.deltaY * scale;
+    const absX = Math.abs(deltaX);
+    const absY = Math.abs(deltaY);
     if (deltaX === 0 && deltaY === 0) return;
 
-    // 手势模式在第一次事件时按主导轴确定，直到静默结束前不切换
     if (mode === "idle") {
-      mode = Math.abs(deltaX) > Math.abs(deltaY) ? "horizontal" : "vertical";
+      mode = "undecided";
     }
 
     if (mode === "horizontal") {
       scheduleEnd();
-      // 横向手势中的竖向抖动不改变拖拽位移
-      if (Math.abs(deltaX) <= Math.abs(deltaY)) return;
+      // 横向手势已确定：无条件累计 deltaX，夹带竖向抖动也不丢失跟手位移
+      if (deltaX === 0) return;
       dragOffset += deltaX;
       callbacks.onDrag?.(dragOffset);
       return;
     }
 
-    // 竖向手势：只认竖向主导的事件
+    if (mode === "vertical") {
+      scheduleEnd();
+      // 竖向翻页锁定后，若用户改做明确的横向滑动，切到横向拖拽而不是整段吞掉
+      if (lockedDirection !== null && absX > absY) {
+        horizontalSwitch += deltaX;
+        if (Math.abs(horizontalSwitch) >= HORIZONTAL_SWITCH_PX) {
+          mode = "horizontal";
+          dragOffset = horizontalSwitch;
+          accumulated = 0;
+          reverseAccumulated = 0;
+          lockedDirection = null;
+          horizontalSwitch = 0;
+          callbacks.onDrag?.(dragOffset);
+        }
+        return;
+      }
+      // 尚未锁定或竖向主导的事件：只把竖向位移喂给竖向逻辑
+      if (absX > absY || deltaY === 0) return;
+      handleVertical(deltaY);
+      return;
+    }
+
+    // mode === "undecided"：用累计量判断主轴，带死区与滞回
     scheduleEnd();
-    if (Math.abs(deltaX) > Math.abs(deltaY) || deltaY === 0) return;
-    handleVertical(deltaY);
+    pendingDx += deltaX;
+    pendingDy += deltaY;
+    axisX += absX;
+    axisY += absY;
+    if (axisX + axisY < AXIS_DECISION_PX) return;
+
+    if (axisX > axisY * AXIS_DOMINANCE) {
+      // 判定为横向：把判定前累计的横向位移（含本次事件）一次性交给界面，避免丢位移
+      const start = pendingDx;
+      mode = "horizontal";
+      axisX = 0;
+      axisY = 0;
+      pendingDx = 0;
+      pendingDy = 0;
+      dragOffset = start;
+      callbacks.onDrag?.(dragOffset);
+      return;
+    }
+
+    if (axisY > axisX * AXIS_DOMINANCE) {
+      // 判定为竖向：把判定前累计的竖向位移作为起点，阈值不会被吞掉
+      const start = pendingDy;
+      mode = "vertical";
+      axisX = 0;
+      axisY = 0;
+      pendingDx = 0;
+      pendingDy = 0;
+      horizontalSwitch = 0;
+      accumulated = start;
+      handleVertical(0);
+    }
+    // 两轴接近（斜向）：继续保持 undecided，等后续事件再判
   };
 
   return {

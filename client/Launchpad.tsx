@@ -23,14 +23,13 @@ import {
 } from "../shared/grid";
 import type { LayoutTier } from "../shared/grid";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
+import { computeDragTranslateX } from "../shared/slide";
 import { attachWheelPager } from "./web";
 
 /** 翻页滑动动画时长（ms） */
 const PAGE_SLIDE_MS = 280;
 /** 松手回弹动画时长（ms） */
 const SNAP_BACK_MS = 200;
-/** 首尾页继续拖拽时的阻尼系数（橡皮筋效果） */
-const EDGE_RESISTANCE = 0.25;
 
 /** 鼠标悬停时在底部显示的当前项目信息 */
 interface HoveredProject {
@@ -374,13 +373,17 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     };
   }, []);
 
-  // 窗口尺寸变化导致档位切换时回到第一页，避免旧页码对应到另一批项目
+  // 窗口尺寸变化导致档位切换时：回到第一页并立即对齐页面条（不播放滑回第 0 页的动画）
   const tierId = tier.id;
   useEffect(() => {
+    slideAnimRef.current?.stop();
+    slideAnimRef.current = null;
+    slideX.setValue(0);
+    prevRestRef.current = { page: 0, width: widthRef.current };
     setPage(0);
     setSearchPage(0);
     setHovered(null);
-  }, [tierId]);
+  }, [tierId, slideX]);
 
   /** 切换页码：搜索态用独立的页码，清空搜索后回到原来的页码 */
   const changePage = (next: number) => {
@@ -432,20 +435,14 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
       changePage(currentPage + direction);
     },
     onDrag: (offset) => {
-      // 横向触控板：页面条实时跟随手指位移
+      // 横向触控板：页面条实时跟随手指位移（正 offset = 朝下一页，页面向左移动）
       const width = widthRef.current;
       if (width <= 0) return;
       slideAnimRef.current?.stop();
       slideAnimRef.current = null;
-      const basePage = currentPageRef.current;
-      const atStart = offset > 0 && basePage <= 0;
-      const atEnd = offset < 0 && basePage >= pageCountRef.current - 1;
-      // 首尾页继续拖拽时加阻尼（橡皮筋）；正常方向最多拖一页宽
-      const visual =
-        atStart || atEnd
-          ? offset * EDGE_RESISTANCE
-          : Math.max(-width, Math.min(width, offset));
-      slideX.setValue(-basePage * width + visual);
+      slideX.setValue(
+        computeDragTranslateX(currentPageRef.current, width, pageCountRef.current, offset),
+      );
     },
     onDragEnd: (direction, _offset) => {
       const width = widthRef.current;
