@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/grid.test.ts"
+    "test": "node --test tests/*.test.ts"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.22.1",
