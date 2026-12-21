@@ -1,0 +1,21 @@
+# Launchpad
+
+Launchpad is a full-screen project launcher for Paseo, modeled after the macOS Launchpad. It shows every Paseo project as a large icon in a fixed grid and opens Paseo's native new-workspace flow when you pick a project.
+
+## How it works
+
+Projects appear in the order they were added to Paseo. Wide windows show seven columns and five rows per page; smaller windows and phone-sized layouts use fewer, smaller cells. Pages never scroll: use the footer arrows, page dots, `PageUp` / `PageDown`, the mouse wheel, or a two-finger trackpad swipe to change pages. Arrow keys move the selection across the grid and `Enter` opens the selected project. Typing while focus is outside the search field moves focus to search. Search matches project names and root paths using Paseo's fuzzy ranking and selects the first match.
+
+Launchpad is available from the sidebar, the `Cmd+Shift+L` (`Mod+Shift+L`) shortcut, and the `⌘K` command center.
+
+## Requirements and setup
+
+Requires Paseo 0.22.1 or later. No extra setup, accounts, API keys, or external tools are needed.
+
+## Data access and permissions
+
+Launchpad reads the local project list that Paseo has already loaded: each project's display name, root path, configured icon, and host label when multiple hosts are connected. It does not read workspace files, credentials, or settings, and it stores no data. Choosing a project calls Paseo's native action to open the new-workspace flow for that project. The plugin makes no network requests and does not download or install software.
+
+## Limitations
+
+Launchpad is a launcher view; the workspace itself is created by Paseo. Grid density changes only at responsive tier thresholds, and project icons are shown at up to 80 px, so low-resolution images may look soft.

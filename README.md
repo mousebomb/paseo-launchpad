@@ -41,10 +41,10 @@
 
 要求 Paseo ≥ 0.22.1。
 
-在 **设置 → 插件 → Plugin source** 粘贴本目录绝对路径并安装，或使用 CLI：
+在 **设置 → 插件 → Plugin source** 粘贴本目录的绝对路径并安装，或使用 CLI：
 
 ```bash
-paseo plugin install /Users/rhett/MyWork/2026/paseo-launchpad
+paseo plugin install <本目录绝对路径>
 ```
 
 修改源码后重新加载：
@@ -67,6 +67,7 @@ npm test
 paseo-plugin.json     # 插件清单：id、名称、描述、版本要求
 index.client.tsx      # 注册页面、侧边栏入口、动作、快捷键、命令中心项
 client/Launchpad.tsx  # 启动台界面
+client/i18n.ts        # 中英文文案资源（en 默认 + zh-CN）
 client/web.ts         # Web 端滚轮 / 触控板翻页手势（唯一接触浏览器 API 的文件）
 shared/fuzzy.ts       # 项目搜索匹配与得分排序（对齐 Paseo 项目选择器规则）
 shared/grid.ts        # 纯函数：响应式档位、分页、页码钳制、固定网格排布
@@ -75,11 +76,13 @@ shared/navigation.ts  # 键盘导航纯逻辑：方向键识别、矩阵选中�
 shared/slide.ts       # 纯函数：横向拖拽时的 translateX 位移（含首尾页橡皮筋、悬停标题靠边内收）
 shared/wheel-pager.ts # 纯状态机：竖向离散翻页、横向跟手拖动与松手提交/回弹
 tests/fuzzy.test.ts   # 模糊搜索匹配与排序单元测试
+tests/i18n.test.ts    # 中英文文案 key 一致性测试
 tests/grid.test.ts    # grid.ts 单元测试（node:test）
 tests/icon.test.ts    # 图标圆角单元测试
 tests/navigation.test.ts # 键盘导航单元测试
 tests/slide.test.ts   # 页面条拖拽位移、橡皮筋与标题边界单元测试
 tests/wheel-pager.test.ts # 翻页手势状态机单元测试（含主轴判定、反向切换）
+tools/screenshot/     # 脱敏宣传截图夹具（虚构数据 + 侧边栏文字打码）
 ```
 
 ## 已知限制（来自插件 API）

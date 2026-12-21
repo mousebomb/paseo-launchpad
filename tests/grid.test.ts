@@ -76,12 +76,12 @@ test("自定义列数/行数对应响应式档位（例如移动端 4 × 5）", 
 });
 
 test("搜索忽略大小写和首尾空格，匹配显示名或路径", () => {
-  const p = { displayName: "Paseo-Launchpad", rootPath: "/Users/rhett/MyWork/2026/paseo-launchpad" };
+  const p = { displayName: "Paseo-Launchpad", rootPath: "/Users/alex/Projects/paseo-launchpad" };
   assert.equal(matchesProject(p, ""), true);
   assert.equal(matchesProject(p, "   "), true);
   assert.equal(matchesProject(p, "launchpad"), true);
   assert.equal(matchesProject(p, "  LAUNCH  "), true);
-  assert.equal(matchesProject(p, "2026"), true);
+  assert.equal(matchesProject(p, "Projects"), true);
   assert.equal(matchesProject(p, "不存在"), false);
 });
 

@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Launchpad Screenshot Mock</title>
+<style>
+  :root {
+    --surface0: #f2ebda;
+    --surface1: #f8f3e6;
+    --sidebar: #ece4d0;
+    --sidebar-active: #ddd5c3;
+    --border: #e0d5bc;
+    --fg: #1c1814;
+    --muted: #5f5744;
+    --sidebar-muted: #565148;
+    --accent: #7a601a;
+    --teal: #2f9b8f;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+    user-select: none;
+  }
+  .window {
+    width: 1338px; height: 1004px;
+    display: flex;
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--surface0);
+    color: var(--fg);
+  }
+  svg { display: block; flex: none; }
+
+  /* ---------------- 侧边栏（重绘的 Paseo 宿主外壳，虚拟数据） ---------------- */
+  .sidebar {
+    width: 276px; height: 100%;
+    flex: none;
+    position: relative;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+  }
+  .sbtop {
+    position: relative;
+    height: 36px;
+    display: flex;
+    align-items: center;
+  }
+  .light { position: absolute; width: 12px; height: 12px; border-radius: 50%; top: 12px; }
+  .light.red { left: 17px; background: #ff5f57; }
+  .light.yellow { left: 37px; background: #febc2e; }
+  .light.green { left: 57px; background: #28c840; }
+  .sbtop .toggle { position: absolute; left: 86px; top: 10px; color: var(--sidebar-muted); }
+  .sbtop .s-search { position: absolute; left: 214px; top: 10px; color: var(--sidebar-muted); }
+  .sbtop .s-plus { position: absolute; left: 250px; top: 9px; color: var(--sidebar-muted); }
+
+  .nav { padding-top: 0; }
+  .nav-item {
+    height: 28px;
+    margin: 0 8.5px;
+    padding: 0 10px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 15px;
+    color: var(--fg);
+    line-height: 20px;
+  }
+  .nav-item:first-child { margin-top: 0; }
+  .nav-item + .nav-item { margin-top: 2px; }
+  .nav-item.active { background: var(--sidebar-active); font-weight: 500; }
+  .nav-item svg { color: var(--sidebar-muted); }
+
+  .sdivider { height: 1px; background: var(--border); margin-top: 6px; }
+
+  .ws-head {
+    padding: 7.5px 16px 0 16px;
+    height: 29px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--sidebar-muted);
+    font-size: 13.5px;
+  }
+  .group-head {
+    margin: 12px 16px 0 16px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--fg);
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .group-head .chev { margin-left: auto; color: var(--sidebar-muted); }
+
+  .ws-list { padding: 10px 0 0 0; }
+  .ws-item {
+    position: relative;
+    height: 50px;
+    margin-bottom: 4px;
+    padding: 3px 36px 0 16px;
+    display: flex;
+    gap: 8px;
+  }
+  .ws-item > .ws-icon { margin-top: 2px; width: 16px; height: 16px; border-radius: 4px; overflow: hidden; flex: none; }
+  .ws-item .ws-body { flex: 1; min-width: 0; }
+  .ws-item .ws-title {
+    font-size: 14px;
+    line-height: 19px;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ws-item .ws-time {
+    position: absolute; right: 20px; top: 4px;
+    font-size: 12.5px; line-height: 18px; color: var(--muted);
+  }
+  .ws-item .ws-sub {
+    margin-top: 1px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--sidebar-muted);
+    font-size: 12.5px;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .ws-item .ws-sub .folder-ico { color: var(--sidebar-muted); margin-right: 1px; }
+  .ws-item .ws-sub .device { color: var(--teal); margin-left: 7px; display: inline-flex; align-items: center; gap: 3px; }
+  .ws-item .ws-sub .dev-ico { color: var(--teal); }
+  /* 左侧侧边栏中用户内容统一打码（模糊脱敏） */
+  .ws-item .ws-title,
+  .ws-item .ws-time,
+  .ws-item .ws-sub { filter: blur(4.5px); opacity: 0.78; }
+
+  .ws-mini {
+    width: 16px; height: 16px; border-radius: 4px; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 9px; font-weight: 700;
+  }
+
+  .sb-stats {
+    position: absolute; left: 16px; right: 16px; bottom: 55px;
+    height: 14px;
+    display: flex; align-items: center; gap: 5px;
+    font-size: 11px; font-weight: 600; color: var(--fg); letter-spacing: -0.1px;
+  }
+  .sb-stats .go {
+    width: 11px; height: 11px; border: 1.5px solid var(--sidebar-muted); border-radius: 2px;
+    font-size: 6.5px; line-height: 8px; text-align: center; color: var(--sidebar-muted);
+    margin-right: 1px; font-weight: 700;
+  }
+  .sb-stats .bar { width: 24px; height: 3.5px; border-radius: 2px; background: #cbc4b1; }
+  .sb-stats .unit { font-weight: 500; color: var(--sidebar-muted); margin-left: 1px; }
+  .sb-bottomicons {
+    position: absolute; left: 16px; right: 16px; bottom: 10px; height: 20px;
+    display: flex; align-items: center; color: var(--sidebar-muted);
+  }
+  .sb-bottomicons .ic { width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; }
+  .sb-bottomicons .left { display: flex; gap: 13px; }
+  .sb-bottomicons .right { margin-left: auto; display: flex; gap: 13px; }
+
+  /* ---------------- 主区域（严格按 Launchpad.tsx 样式复刻） ---------------- */
+  .main { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; background: var(--surface0); }
+  .topbar {
+    flex: none; height: 36px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; padding: 0 16px 0 14px;
+  }
+  .topbar .title { font-size: 15.5px; font-weight: 500; color: var(--fg); letter-spacing: 0.1px; }
+  .topbar .close { margin-left: auto; color: var(--muted); display: flex; }
+
+  .screen {
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
+    padding: 20px 24px 16px;
+  }
+  .header {
+    flex: none; height: 40px; margin-bottom: 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .searchbox {
+    flex: 1; max-width: 420px; height: 40px;
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface1);
+  }
+  .searchbox.focused { border-color: var(--accent); box-shadow: 0 0 0 0.5px var(--accent); }
+  .searchbox .s-ico { color: var(--muted); }
+  .searchbox .q { flex: 1; font-size: 14px; line-height: 20px; color: var(--fg); white-space: nowrap; overflow: hidden; }
+  .searchbox .placeholder { color: var(--muted); }
+  .searchbox .clear { color: var(--muted); display: flex; }
+  .header .count { flex: none; font-size: 13px; color: var(--muted); }
+
+  .grid {
+    flex: 1; min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-rows: repeat(5, minmax(0, 1fr));
+  }
+  .cell {
+    position: relative; min-width: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px;
+    padding: 4px 2px;
+    border-radius: 16px;
+  }
+  .cell.selected { background: var(--surface1); }
+  .iconBox { width: 88px; height: 88px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .iconClip { width: 80px; height: 80px; border-radius: 20px; overflow: hidden; flex: none; }
+  .icon { width: 80px; height: 80px; display: block; }
+  .nameWrap { align-self: stretch; display: flex; justify-content: center; min-width: 0; }
+  .name {
+    max-width: 100%;
+    font-size: 14px; font-weight: 500; line-height: 20px; color: var(--fg);
+    text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .host {
+    align-self: stretch;
+    font-size: 12px; line-height: 14px; color: var(--muted);
+    text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .footer {
+    flex: none; height: 43px;
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  }
+  .hint {
+    flex: 1; min-width: 0;
+    font-size: 13px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .pager { flex: none; display: flex; align-items: center; gap: 10px; }
+  .page-btn {
+    width: 32px; height: 32px; border-radius: 8px; background: var(--surface1);
+    display: flex; align-items: center; justify-content: center; color: var(--fg);
+  }
+  .page-btn.disabled { opacity: 0.35; }
+  .dots { display: flex; align-items: center; gap: 4px; }
+  .dot { width: 8px; height: 8px; border-radius: 4px; background: var(--border); }
+  .dot.active { background: var(--accent); }
+  .page-label { min-width: 84px; text-align: center; font-size: 13px; color: var(--muted); }
+
+  /* ---------------- 图标样式 ---------------- */
+  .i-letter { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 40px; font-weight: 600; line-height: 1; letter-spacing: -0.5px; padding-bottom: 1px; }
+  .i-kanji { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 40px; font-weight: 500; line-height: 1; }
+</style>
+</head>
+<body>
+<div class="window" id="window"></div>
+<script>
+/* ------------------------------------------------------------------
+   纯本地虚构数据：所有项目名、路径、主机名、工作区标题均为演示样例，
+   不读取任何真实 Paseo 数据。
+------------------------------------------------------------------- */
+const HOST = 'Workstation-MacBook-Pro';
+const ICON_DEFS = {
+  landscape: `<svg viewBox="0 0 80 80" class="icon"><rect width="80" height="80" fill="#191919"/><rect x="13" y="13" width="54" height="54" rx="6" fill="none" stroke="#e7b54a" stroke-width="2.6"/><circle cx="54" cy="30" r="4.6" fill="none" stroke="#e7b54a" stroke-width="2.6"/><path d="M17 56 L33 39 L44 50 L51 44 L63 56" fill="none" stroke="#e7b54a" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>`,
+  grid4: `<svg viewBox="0 0 80 80" class="icon"><rect width="80" height="80" fill="#0f1630"/><rect x="15" y="15" width="22" height="22" rx="6" fill="#ff8a2a"/><rect x="43" y="15" width="22" height="22" rx="6" fill="#2fd0e0"/><rect x="15" y="43" width="22" height="22" rx="6" fill="#e0447c"/><rect x="43" y="43" width="22" height="22" rx="6" fill="#2ec27e"/></svg>`,
+  orangeGlyph: `<svg viewBox="0 0 80 80" class="icon"><defs><radialGradient id="og" cx="50%" cy="35%" r="75%"><stop offset="0" stop-color="#f9ae48"/><stop offset="1" stop-color="#ec7c26"/></radialGradient></defs><rect width="80" height="80" fill="url(#og)"/><circle cx="23" cy="23" r="4" fill="#fff"/><circle cx="40" cy="15" r="4" fill="#fff"/><circle cx="57" cy="23" r="4" fill="#fff"/><path d="M23 33 C23 47 27 53 34 58" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round"/><path d="M57 33 C57 47 53 53 46 58" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round"/><rect x="36" y="27" width="8" height="37" rx="4" fill="#fff"/><rect x="38.5" y="19" width="3" height="12" rx="1.5" fill="#fff"/></svg>`,
+  blossomWhite: `<svg viewBox="0 0 80 80" class="icon"><defs><radialGradient id="bwBg" cx="30%" cy="25%" r="80%"><stop offset="0" stop-color="#fdf6ec"/><stop offset=".55" stop-color="#f6e8dc"/><stop offset="1" stop-color="#eddcd0"/></radialGradient><radialGradient id="bwPetal" cx="45%" cy="35%" r="70%"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#f3e4d8"/></radialGradient></defs><rect width="80" height="80" fill="url(#bwBg)"/><ellipse cx="25" cy="56" rx="17" ry="11" fill="#f2c9b4" opacity=".55"/><ellipse cx="58" cy="24" rx="15" ry="9" fill="#cfe0d2" opacity=".55"/><g transform="translate(40 42)"><g fill="url(#bwPetal)" stroke="#ead7c6" stroke-width="1"><ellipse cx="0" cy="-14" rx="11" ry="16"/><ellipse cx="13" cy="-4" rx="11" ry="16" transform="rotate(72 13 -4)"/><ellipse cx="8" cy="12" rx="11" ry="16" transform="rotate(144 8 12)"/><ellipse cx="-8" cy="12" rx="11" ry="16" transform="rotate(216 -8 12)"/><ellipse cx="-13" cy="-4" rx="11" ry="16" transform="rotate(288 -13 -4)"/></g><circle cx="0" cy="0" r="5.5" fill="#f2c14e"/></g></svg>`,
+  blossomTeal: `<svg viewBox="0 0 80 80" class="icon"><defs><radialGradient id="btBg" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#2f9489"/><stop offset="1" stop-color="#175c57"/></radialGradient></defs><rect width="80" height="80" fill="url(#btBg)"/><circle cx="40" cy="40" r="27" fill="#ffffff" opacity=".07"/><g transform="translate(40 42)"><g fill="#f7f3e8"><ellipse cx="0" cy="-13" rx="8" ry="15"/><ellipse cx="12" cy="-4" rx="8" ry="15" transform="rotate(72 12 -4)"/><ellipse cx="8" cy="11" rx="8" ry="15" transform="rotate(144 8 11)"/><ellipse cx="-8" cy="11" rx="8" ry="15" transform="rotate(216 -8 11)"/><ellipse cx="-12" cy="-4" rx="8" ry="15" transform="rotate(288 -12 -4)"/></g><circle cx="0" cy="0" r="6" fill="#e8c04b"/><circle cx="0" cy="0" r="3" fill="#f7e7a8"/></g></svg>`,
+  glowBlossom: `<svg viewBox="0 0 80 80" class="icon"><defs><radialGradient id="gbBg" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#2a3f66"/><stop offset="1" stop-color="#0d1424"/></radialGradient><radialGradient id="gbPetal" cx="50%" cy="50%" r="60%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9e6ff"/></radialGradient></defs><rect width="80" height="80" fill="url(#gbBg)"/><circle cx="40" cy="42" r="24" fill="#6fa8ff" opacity=".18"/><g transform="translate(40 42)"><g fill="url(#gbPetal)"><ellipse cx="0" cy="-14" rx="8" ry="15"/><ellipse cx="13" cy="-4" rx="8" ry="15" transform="rotate(72 13 -4)"/><ellipse cx="8" cy="11" rx="8" ry="15" transform="rotate(144 8 11)"/><ellipse cx="-8" cy="11" rx="8" ry="15" transform="rotate(216 -8 11)"/><ellipse cx="-13" cy="-4" rx="8" ry="15" transform="rotate(288 -13 -4)"/></g><circle cx="0" cy="0" r="5.5" fill="#f6cf5e"/></g></svg>`,
+  star8: `<svg viewBox="0 0 80 80" class="icon"><defs><radialGradient id="s8Bg" cx="50%" cy="50%" r="70%"><stop offset="0" stop-color="#4a3a16"/><stop offset="1" stop-color="#13110b"/></radialGradient><linearGradient id="s8Star" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe89a"/><stop offset="1" stop-color="#d99a2b"/></linearGradient></defs><rect width="80" height="80" fill="url(#s8Bg)"/><polygon points="40,10 44,31 58,18 49,35 70,36 49,42 62,58 44,48 40,70 36,48 18,60 32,42 10,36 32,32 24,16 36,29" fill="url(#s8Star)"/><circle cx="40" cy="40" r="7" fill="#fff3c4"/></svg>`,
+  compass: `<svg viewBox="0 0 80 80" class="icon"><rect width="80" height="80" fill="#f4efe4"/><rect x="15" y="15" width="50" height="50" rx="10" fill="none" stroke="#1c1814" stroke-width="4.5"/><path d="M40 25 L45.5 37.5 L58 43 L45.5 48.5 L40 61 L34.5 48.5 L22 43 L34.5 37.5 Z" fill="#d6543f"/><path d="M29 66 H51" stroke="#1c1814" stroke-width="4" stroke-linecap="round"/></svg>`,
+  books: `<svg viewBox="0 0 80 80" class="icon"><defs><linearGradient id="bkBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#379a86"/><stop offset="1" stop-color="#1d6a5e"/></linearGradient></defs><rect width="80" height="80" fill="url(#bkBg)"/><path d="M40 29 C34 24 25 23 19 25 L19 55 C25 53 34 54 40 59 C46 54 55 53 61 55 L61 25 C55 23 46 24 40 29 Z" fill="#f7f2e5"/><path d="M40 29 V59" stroke="#cfc5ae" stroke-width="2"/><path d="M25 34 C29 33 34 34 37 36 M25 41 C29 40 34 41 37 43 M43 36 C46 34 51 33 55 34 M43 43 C46 41 51 40 55 41" stroke="#9a8f78" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`,
+  moon: `<svg viewBox="0 0 80 80" class="icon"><defs><linearGradient id="mnBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#27345a"/><stop offset="1" stop-color="#141b33"/></linearGradient></defs><rect width="80" height="80" fill="url(#mnBg)"/><path d="M47 21 A20 20 0 1 0 59 51 A16 16 0 0 1 47 21 Z" fill="#f6d77c"/><circle cx="57" cy="27" r="2.2" fill="#fff"/><circle cx="63" cy="38" r="1.6" fill="#fff" opacity=".8"/><circle cx="53" cy="16" r="1.5" fill="#fff" opacity=".8"/></svg>`,
+  sparkle: `<svg viewBox="0 0 80 80" class="icon"><defs><linearGradient id="spBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f8dfb"/><stop offset="1" stop-color="#1c6fe0"/></linearGradient></defs><rect width="80" height="80" fill="url(#spBg)"/><path d="M40 18 L46 36 L64 42 L46 48 L40 66 L34 48 L16 42 L34 36 Z" fill="#fff"/><circle cx="60" cy="21" r="5" fill="#ffd84a"/></svg>`,
+  docSwap: `<svg viewBox="0 0 80 80" class="icon"><rect width="80" height="80" fill="#4b7cc6"/><rect x="16" y="22" width="20" height="28" rx="4" fill="#fff"/><path d="M21 30 H31 M21 36 H31 M21 42 H27" stroke="#4b7cc6" stroke-width="2.4" stroke-linecap="round"/><rect x="44" y="30" width="20" height="28" rx="4" fill="#fff"/><path d="M49 38 H59 M49 44 H59 M49 50 H55" stroke="#4b7cc6" stroke-width="2.4" stroke-linecap="round"/><path d="M36 31 H47 M44 28 L48 31 L44 34" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M44 49 H33 M36 46 L32 49 L36 52" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  rings: `<svg viewBox="0 0 80 80" class="icon"><rect width="80" height="80" fill="#ecf3ea"/><circle cx="33" cy="40" r="14" fill="none" stroke="#2e9a5e" stroke-width="6"/><circle cx="47" cy="40" r="14" fill="none" stroke="#45b46c" stroke-width="6"/></svg>`,
+  atom: `<svg viewBox="0 0 80 80" class="icon"><rect width="80" height="80" fill="#141b2b"/><g fill="none" stroke="#e7edf8" stroke-width="2.6"><ellipse cx="40" cy="40" rx="26" ry="10"/><ellipse cx="40" cy="40" rx="26" ry="10" transform="rotate(60 40 40)"/><ellipse cx="40" cy="40" rx="26" ry="10" transform="rotate(120 40 40)"/></g><circle cx="40" cy="40" r="3.6" fill="#f1d169"/></svg>`,
+  house: `<svg viewBox="0 0 80 80" class="icon"><defs><linearGradient id="hsBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bfe4f6"/><stop offset="1" stop-color="#e6f4ea"/></linearGradient></defs><rect width="80" height="80" fill="url(#hsBg)"/><rect x="16" y="42" width="48" height="26" rx="6" fill="#8fd07c"/><rect x="25" y="37" width="30" height="22" rx="2" fill="#f7ead6"/><polygon points="40,20 20,38 60,38" fill="#e2725b"/><rect x="35" y="47" width="10" height="12" rx="1.5" fill="#a5673f"/><circle cx="60" cy="27" r="9" fill="#5aa85e"/><rect x="58" y="32" width="4" height="10" fill="#8a6b4a"/></svg>`,
+  seal: `<svg viewBox="0 0 80 80" class="icon"><defs><linearGradient id="slBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8f7a5c"/><stop offset="1" stop-color="#6b5842"/></linearGradient></defs><rect width="80" height="80" fill="url(#slBg)"/><rect x="15" y="15" width="50" height="50" rx="10" fill="none" stroke="#e8d3a8" stroke-width="3"/><text x="40" y="54" text-anchor="middle" font-size="34" font-weight="600" fill="#f4e7c8" font-family="-apple-system, 'PingFang SC', sans-serif">文</text></svg>`,
+};
+
+function iconHTML(item) {
+  switch (item.kind) {
+    case 'letter': return `<div class="i-letter" style="background:${item.color}">${item.ch}</div>`;
+    case 'kanji': return `<div class="i-kanji" style="background:linear-gradient(150deg,${item.c1},${item.c2})">${item.ch}</div>`;
+    default: return ICON_DEFS[item.kind];
+  }
+}
+
+// 35 个虚构项目（第 1 页）；第 17 个 storybook 设为选中/悬停
+const PAGE1 = [
+  { name: 'aurora-notes',      kind: 'letter', ch: 'A', color: '#6f6cb3' },
+  { name: 'pixel-forge',       kind: 'landscape' },
+  { name: 'solstice',          kind: 'letter', ch: 'S', color: '#b96560' },
+  { name: 'lantern-bay',       kind: 'letter', ch: 'L', color: '#3f7f7a' },
+  { name: 'paper-orbit',       kind: 'orangeGlyph' },
+  { name: 'lullaby-studio',    kind: 'letter', ch: 'L', color: '#4f78b3' },
+  { name: 'meadow-cast',       kind: 'grid4' },
+  { name: 'night-archive',     kind: 'landscape' },
+  { name: 'cirrus',            kind: 'letter', ch: 'C', color: '#b05c7c' },
+  { name: 'blossom-docs',      kind: 'blossomWhite' },
+  { name: 'driftwood',         kind: 'letter', ch: 'D', color: '#8d537a' },
+  { name: 'compass-kit',       kind: 'compass' },
+  { name: 'greengrid',         kind: 'letter', ch: 'G', color: '#4a79b8' },
+  { name: 'tidepool',          kind: 'books' },
+  { name: 'type-atlas',        kind: 'letter', ch: 'Y', color: '#4f79b5' },
+  { name: 'brown-sugar',       kind: 'letter', ch: 'S', color: '#a5673f' },
+  { name: 'storybook',         kind: 'moon', selected: true },
+  { name: 'indigo-ink',        kind: 'kanji', ch: '记', c1: '#1f7e8c', c2: '#123f56' },
+  { name: 'jade-landscape',    kind: 'letter', ch: 'J', color: '#a65f7d' },
+  { name: 'macro-kit',         kind: 'letter', ch: 'M', color: '#4d7bb8' },
+  { name: 'tile-kit',          kind: 'grid4' },
+  { name: 'field-notes',       kind: 'letter', ch: 'F', color: '#4f79b4' },
+  { name: 'recipe-vault',      kind: 'letter', ch: 'R', color: '#a65f7d' },
+  { name: 'data-desk',         kind: 'letter', ch: 'D', color: '#4f79b4' },
+  { name: 'fitness-flow',      kind: 'orangeGlyph' },
+  { name: 'daily-brief',       kind: 'compass' },
+  { name: 'sync-board',        kind: 'docSwap' },
+  { name: 'studio-clips',      kind: 'letter', ch: 'I', color: '#a56b3f' },
+  { name: 'draft-bin',         kind: 'letter', ch: 'D', color: '#6c6bb0' },
+  { name: 'night-shift',       kind: 'letter', ch: 'A', color: '#4f7ab7' },
+  { name: 'agent-kit',         kind: 'sparkle' },
+  { name: 'shuttle-mvp',       kind: 'kanji', ch: '筑', c1: '#2f8b80', c2: '#185a52' },
+  { name: 'harbor-cli',        kind: 'letter', ch: 'I', color: '#4b79b5' },
+  { name: 'waveform',          kind: 'letter', ch: 'W', color: '#3f839c' },
+  { name: 'garden-log',        kind: 'letter', ch: 'G', color: '#3f8a5f' },
+];
+const PAGE2_EXTRA = 33; // 只用于计数：共 68 个项目、2 页
+
+const I18N = {
+  zh: {
+    topTitle: '启动台',
+    navActivity: '彩色活动行',
+    navLaunchpad: '启动台',
+    workspaces: '工作区',
+    completed: '已完成',
+    placeholder: '搜索项目名称或路径…',
+    count: (n) => `共 ${n} 个项目`,
+    found: (n) => `找到 ${n} 个`,
+    hint: '点击或回车进入新建工作区 · 方向键选中 · 滚轮 / 触控板 / PageUp PageDown 翻页',
+    page: (i, n) => `第 ${i} / ${n} 页`,
+    ws: [
+      { title: '整理上架所需脱敏截图', sub: 'launchpad-demo', time: '1m', icon: { bg: '#6f6cb3', ch: 'L' } },
+      { title: '查找可罗列全部项目的入口清单', sub: 'notes-vault', time: '2h', icon: { bg: '#1c2b4a', ch: '记' } },
+      { title: 'Add launch checklist to release page', sub: 'assistant', time: '3h', icon: { bg: '#2f6fe4', ch: '✦' }, device: 'Workstation-MacBook' },
+      { title: 'Draw workspace icon drafts', sub: 'icon-lab', time: '6h', icon: { bg: '#1c1814', ch: '图' } },
+      { title: '查找口播稿剪辑要点', sub: 'media-kit', time: '6h', icon: { bg: '#1f6ea8', ch: '剪' } },
+      { title: 'Review vector layer quality', sub: 'notes-vault', time: '20h', icon: { bg: '#1c1814', ch: '文' } },
+    ],
+  },
+  en: {
+    topTitle: 'Launchpad',
+    navActivity: 'Activity Feed',
+    navLaunchpad: 'Launchpad',
+    workspaces: 'Workspaces',
+    completed: 'Completed',
+    placeholder: 'Search projects by name or path…',
+    count: (n) => `${n} projects`,
+    found: (n) => `${n} found`,
+    hint: 'Click or press Enter to open a new workspace · Arrows to select · Wheel / trackpad / PageUp PageDown to flip pages',
+    page: (i, n) => `Page ${i} / ${n}`,
+    ws: [
+      { title: 'Prepare launch screenshots', sub: 'launchpad-demo', time: '1m', icon: { bg: '#6f6cb3', ch: 'L' } },
+      { title: 'List all project entry points', sub: 'notes-vault', time: '2h', icon: { bg: '#1c2b4a', ch: 'N' } },
+      { title: 'Add launch checklist to release page', sub: 'assistant', time: '3h', icon: { bg: '#2f6fe4', ch: '✦' }, device: 'Workstation-MacBook' },
+      { title: 'Draw workspace icon drafts', sub: 'icon-lab', time: '6h', icon: { bg: '#1c1814', ch: 'I' } },
+      { title: 'Find narration editing cues', sub: 'media-kit', time: '6h', icon: { bg: '#1f6ea8', ch: 'M' } },
+      { title: 'Review vector layer quality', sub: 'notes-vault', time: '20h', icon: { bg: '#1c1814', ch: 'V' } },
+    ],
+  },
+};
+
+// 小图标（线框 SVG）
+const S = (d, sw = 1.6, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICONS = {
+  toggle: S('<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>', 1.6),
+  search: S('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>', 1.7),
+  plus: S('<path d="M12 5v14M5 12h14"/>', 1.8),
+  activity: S('<path d="M2 12h4l3-7 4 14 3-7h6"/>', 1.7),
+  layout: S('<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>', 1.7),
+  sliders: S('<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>', 1.7),
+  checkCircle: S('<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12l2.5 2.5 4.5-5"/>', 1.7),
+  chevDown: S('<path d="M6 9l6 6 6-6"/>', 1.8),
+  chevLeft: S('<path d="M15 5l-7 7 7 7"/>', 2),
+  chevRight: S('<path d="M9 5l7 7-7 7"/>', 2),
+  folder: S('<path d="M3.5 7.5a2 2 0 0 1 2-2h3.2l2 2.2h7.8a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>', 1.7, 13),
+  laptop: S('<rect x="4" y="5" width="16" height="11" rx="1.6"/><path d="M2 18h20"/>', 1.7, 13),
+  help: S('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 3.6 2.4c-.8.4-1.1 1-1.1 1.8"/><circle cx="12" cy="17" r=".6" fill="currentColor"/>', 1.6, 18),
+  gear: S('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"/>', 1.6, 18),
+  boxPlus: S('<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M12 8v8M8 12h8"/>', 1.6, 18),
+  rows: S('<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/>', 1.6, 18),
+  calclock: S('<rect x="4" y="5" width="13" height="13" rx="2.5"/><circle cx="17" cy="17" r="4.2" fill="#ece4d0"/><path d="M17 14.8V17l1.7 1"/>', 1.6, 18),
+  archive: S('<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/>', 1.6, 18),
+  close: S('<path d="M6 6l12 12M18 6L6 18"/>', 1.6, 16),
+};
+
+function sidebarMini(m) {
+  return `<div class="ws-mini" style="background:${m.bg};color:#fff">${m.ch}</div>`;
+}
+
+function render(opts) {
+  const lang = opts.lang || 'zh';
+  const page = opts.page || 1;
+  const scene = opts.scene || 'default';
+  const t = I18N[lang];
+  const searching = scene === 'search';
+  const query = searching ? (lang === 'en' ? 'aur' : 'aur') : '';
+  let items;
+  if (searching) {
+    items = [
+      { name: 'aurora-notes', kind: 'letter', ch: 'A', color: '#6f6cb3', selected: true },
+      { name: 'aural-sketch', kind: 'glowBlossom' },
+    ];
+  } else {
+    items = PAGE1;
+    if (page === 2) {
+      // 第 2 页仅用于演示分页，复用同一批虚构样例并加序号
+      items = PAGE1.map((it, i) => ({ ...it, name: i === 0 ? 'field-notes' : `${it.name}-${i + 1}`, selected: i === 33 }));
+    }
+  }
+  const totalCount = searching ? items.length : PAGE1.length + PAGE2_EXTRA;
+  const pageCount = searching ? 1 : 2;
+  const curPage = searching ? 1 : page;
+  const selected = items.find((it) => it.selected);
+  const hint = selected ? `/Users/alex/Projects/${selected.name}` : t.hint;
+
+  const wsItems = t.ws.map((w) => `
+    <div class="ws-item">
+      <div class="ws-icon">${sidebarMini(w.icon)}</div>
+      <div class="ws-body">
+        <div class="ws-title">${w.title}</div>
+        <div class="ws-sub">
+          <span class="folder-ico">${ICONS.folder}</span><span>${w.sub}</span>
+          ${w.device ? `<span class="device"><span class="dev-ico">${ICONS.laptop}</span>${w.device}</span>` : ''}
+        </div>
+      </div>
+      <div class="ws-time">${w.time}</div>
+    </div>`).join('');
+
+  const cells = [];
+  for (let i = 0; i < 35; i++) {
+    const it = items[i];
+    if (!it) { cells.push(`<div class="cell"></div>`); continue; }
+    cells.push(`
+      <div class="cell${it.selected ? ' selected' : ''}">
+        <div class="iconBox"><div class="iconClip"><div class="icon">${iconHTML(it)}</div></div></div>
+        <div class="nameWrap"><div class="name">${it.name}</div></div>
+        <div class="host">${HOST}</div>
+      </div>`);
+  }
+
+  const dots = Array.from({ length: pageCount }, (_, i) => `<div class="dot${i + 1 === curPage ? ' active' : ''}"></div>`).join('');
+
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  document.getElementById('window').innerHTML = `
+    <aside class="sidebar">
+      <div class="sbtop">
+        <span class="light red"></span><span class="light yellow"></span><span class="light green"></span>
+        <span class="toggle">${ICONS.toggle}</span>
+        <span class="s-search">${ICONS.search}</span>
+        <span class="s-plus">${ICONS.plus}</span>
+      </div>
+      <div class="nav">
+        <div class="nav-item">${ICONS.activity}<span>${t.navActivity}</span></div>
+        <div class="nav-item active">${ICONS.layout}<span>${t.navLaunchpad}</span></div>
+      </div>
+      <div class="sdivider"></div>
+      <div class="ws-head"><span>${t.workspaces}</span>${ICONS.sliders}</div>
+      <div class="group-head">${ICONS.checkCircle}<span>${t.completed}</span><span class="chev">${ICONS.chevDown}</span></div>
+      <div class="ws-list">${wsItems}</div>
+      <div class="sb-stats">
+        <span class="go">GO</span>
+        <span class="bar"></span><span>99%</span>
+        <span class="bar"></span><span>93%<span class="unit"> wk</span></span>
+        <span class="bar"></span><span>94%<span class="unit"> mo</span></span>
+      </div>
+      <div class="sb-bottomicons">
+        <div class="left"><span class="ic">${ICONS.boxPlus}</span><span class="ic">${ICONS.rows}</span><span class="ic">${ICONS.calclock}</span><span class="ic">${ICONS.archive}</span></div>
+        <div class="right"><span class="ic">${ICONS.help}</span><span class="ic">${ICONS.gear}</span></div>
+      </div>
+    </aside>
+    <section class="main">
+      <div class="topbar">
+        <div class="title">${t.topTitle}</div>
+        <span class="close">${ICONS.close}</span>
+      </div>
+      <div class="screen">
+        <div class="header">
+          <div class="searchbox${searching ? ' focused' : ''}">
+            <span class="s-ico">${ICONS.search}</span>
+            ${searching
+              ? `<span class="q">${query}</span><span class="clear">${ICONS.close}</span>`
+              : `<span class="q placeholder">${t.placeholder}</span>`}
+          </div>
+          <div class="count">${searching ? t.found(items.length) : t.count(totalCount)}</div>
+        </div>
+        <div class="grid">${cells.join('')}</div>
+        <div class="footer">
+          <div class="hint">${hint}</div>
+          <div class="pager">
+            <div class="page-btn${curPage <= 1 ? ' disabled' : ''}">${ICONS.chevLeft}</div>
+            <div class="dots">${dots}</div>
+            <div class="page-label">${t.page(curPage, pageCount)}</div>
+            <div class="page-btn${curPage >= pageCount ? ' disabled' : ''}">${ICONS.chevRight}</div>
+          </div>
+        </div>
+      </div>
+    </section>`;
+}
+
+const params = new URLSearchParams(location.search);
+render({
+  lang: params.get('lang') || 'zh',
+  page: Number(params.get('page') || 1),
+  scene: params.get('scene') || 'default',
+});
+</script>
+</body>
+</html>

@@ -12,7 +12,7 @@ import {
 
 const jessamine = {
   displayName: "jessamine-backend",
-  rootPath: "/Users/rhett/MyWork/2026/jessamine-backend",
+  rootPath: "/Users/alex/Projects/2026/jessamine-backend",
 };
 
 test("散落子序列：jessaba 能命中 jessamine-backend", () => {
@@ -38,7 +38,7 @@ test("完全相等、词首、前缀、词内、散落子序列的分档依次�
 
 test("大小写不敏感，显示名或路径任一命中即可", () => {
   assert.equal(matchesProject(jessamine, "JESSAMINE"), true);
-  assert.equal(matchesProject(jessamine, "MyWork/2026"), true);
+  assert.equal(matchesProject(jessamine, "Projects/2026"), true);
   assert.equal(matchesProject(jessamine, "2026 jess"), true);
   assert.equal(matchesProject(jessamine, ""), true);
   assert.equal(matchesProject(jessamine, "   "), true);

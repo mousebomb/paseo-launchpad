@@ -6,6 +6,8 @@
   "description": "A macOS Launchpad-style grid of large project icons with fixed pages. Click a project to go straight into the new workspace flow.",
   "files": [
     "paseo-plugin.json",
+    "OVERVIEW.md",
+    "OVERVIEW.zh-CN.md",
     "README.md",
     "index.client.tsx",
     "client/",
