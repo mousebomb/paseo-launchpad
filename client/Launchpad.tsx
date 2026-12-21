@@ -84,6 +84,8 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
       height: "100%" as const,
       fontSize: baseFont,
       paddingVertical: 0,
+      // 输入文字与主题前景色保持一致（placeholder 另由 placeholderTextColor 指定）
+      color: theme.colors.foreground,
     },
     count: {
       color: theme.colors.foregroundMuted,
