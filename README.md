@@ -4,7 +4,7 @@
 
 ## 功能
 
-- **整页大图标网格**：读取 Paseo 已加载的全部项目及其配置图标，桌面宽屏默认 7 列 × 5 行 = 每页 35 个。
+- **整页大图标网格**：读取 Paseo 已加载的全部项目及其配置图标，桌面宽屏默认 7 列 × 5 行 = 每页 35 个。图标裁切圆角与 Paseo 官方 `ProjectIconView` 一致：`Math.round(边长 × 25%)`（80px 图标对应 20px 圆角）。
 - **固定分页**：不滚动，翻页方式有底栏左右按钮、页码圆点、`PageUp` / `PageDown`、鼠标滚轮与触控板手势。空位保留占位，位置不漂移。
 - **响应式档位**：按网格区域实际宽高自动选档，分辨率不足时收紧凑并缩小图标；窗口尺寸跨档时回到第一页。
 
@@ -67,10 +67,12 @@ index.client.tsx      # 注册页面、侧边栏入口、动作、快捷键、�
 client/Launchpad.tsx  # 启动台界面
 client/web.ts         # Web 端滚轮 / 触控板翻页手势（唯一接触浏览器 API 的文件）
 shared/grid.ts        # 纯函数：响应式档位、分页、页码钳制、搜索过滤、固定网格排布
-shared/slide.ts       # 纯函数：横向拖拽时的 translateX 位移（含首尾页橡皮筋）
+shared/icon.ts        # 图标圆角规则（对齐 Paseo 官方 ProjectIconView 的 25% 比例）
+shared/slide.ts       # 纯函数：横向拖拽时的 translateX 位移（含首尾页橡皮筋、悬停标题靠边内收）
 shared/wheel-pager.ts # 纯状态机：竖向离散翻页、横向跟手拖动与松手提交/回弹
 tests/grid.test.ts    # grid.ts 单元测试（node:test）
-tests/slide.test.ts   # 页面条拖拽位移符号与橡皮筋单元测试
+tests/icon.test.ts    # 图标圆角单元测试
+tests/slide.test.ts   # 页面条拖拽位移、橡皮筋与标题边界单元测试
 tests/wheel-pager.test.ts # 翻页手势状态机单元测试（含主轴判定、反向切换）
 ```
 

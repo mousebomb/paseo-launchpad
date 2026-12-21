@@ -23,6 +23,7 @@ import {
   resolveLayoutTier,
 } from "../shared/grid";
 import type { LayoutTier } from "../shared/grid";
+import { projectIconRadius } from "../shared/icon";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 import { computeDragTranslateX, computeOverlayShift } from "../shared/slide";
 import { attachWheelPager, getTextContentWidth, isTextTruncated } from "./web";
@@ -127,6 +128,13 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
       height: iconBox,
       alignItems: "center" as const,
       justifyContent: "center" as const,
+    },
+    // 图标裁切容器：与 Paseo 官方一致，圆角取图标边长的 25%
+    iconClip: {
+      width: tier.iconSize,
+      height: tier.iconSize,
+      borderRadius: projectIconRadius(tier.iconSize),
+      overflow: "hidden" as const,
     },
     name: {
       alignSelf: "stretch" as const,
@@ -315,7 +323,9 @@ function ProjectCell({
       style={[styles.cell, active && styles.cellActive, showFullTitle && styles.cellRaised]}
     >
       <View style={styles.iconBox}>
-        <ProjectIcon project={projectRef} size={iconSize} displayName={project.displayName} />
+        <View style={styles.iconClip}>
+          <ProjectIcon project={projectRef} size={iconSize} displayName={project.displayName} />
+        </View>
       </View>
       <View style={styles.nameWrap}>
         <Text
