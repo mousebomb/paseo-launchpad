@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import { createWheelPager } from "../shared/wheel-pager";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
+import { classifyTypeToSearchKey } from "../shared/type-to-search";
 
 // 本插件不引入 DOM 类型库，这里只声明用到的浏览器事件形状
 interface WheelLikeEvent {
@@ -77,5 +78,85 @@ export function attachWheelPager(target: unknown, callbacks: WheelPagerCallbacks
   return () => {
     element.removeEventListener?.("wheel", onWheel);
     pager.dispose();
+  };
+}
+
+// 直接打字即搜索用到的浏览器事件/焦点最小形状
+interface KeyLikeEvent {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  isComposing?: boolean;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+interface EditableTarget {
+  tagName?: string;
+  isContentEditable?: boolean;
+}
+
+interface KeyboardDocument {
+  activeElement: EditableTarget | null;
+  addEventListener(
+    type: "keydown",
+    listener: (event: KeyLikeEvent) => void,
+    capture?: boolean,
+  ): void;
+  removeEventListener(
+    type: "keydown",
+    listener: (event: KeyLikeEvent) => void,
+    capture?: boolean,
+  ): void;
+}
+
+export interface TypeToSearchCallbacks {
+  /** 启动台屏幕当前是否处于前台且可交互 */
+  isActive: () => boolean;
+  /** 把单个字符填入搜索框 */
+  onSeed: (text: string) => void;
+  /** 把输入焦点交给搜索框（输入法起字时只聚焦，不代填） */
+  onFocusRequest: () => void;
+}
+
+/** 当前焦点是否已在某个可编辑控件里（此时不拦截用户输入） */
+function isEditableFocused(document: KeyboardDocument): boolean {
+  const active = document.activeElement;
+  if (!active) return false;
+  if (active.isContentEditable) return true;
+  const tag = active.tagName?.toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
+
+/**
+ * 焦点不在搜索框时直接敲字：把字填入搜索框并聚焦它。
+ * 挂在 document 捕获阶段，确保焦点在项目格子等按钮上也能接住输入；原生端返回空清理函数。
+ */
+export function attachTypeToSearch(callbacks: TypeToSearchCallbacks): () => void {
+  if (Platform.OS !== "web") return () => {};
+  const document = (
+    globalThis as { document?: KeyboardDocument }
+  ).document;
+  if (!document || typeof document.addEventListener !== "function") return () => {};
+
+  const onKeyDown = (event: KeyLikeEvent) => {
+    if (!callbacks.isActive()) return;
+    if (isEditableFocused(document)) return;
+    const action = classifyTypeToSearchKey(event);
+    if (action === "ignore") return;
+    if (action === "focus") {
+      callbacks.onFocusRequest();
+      return;
+    }
+    // 可打印字符：阻止它触发快捷键/按钮激活，由搜索框接管
+    event.preventDefault();
+    event.stopPropagation();
+    callbacks.onSeed(event.key);
+  };
+
+  document.addEventListener("keydown", onKeyDown, true);
+  return () => {
+    document.removeEventListener("keydown", onKeyDown, true);
   };
 }

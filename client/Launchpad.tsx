@@ -26,7 +26,7 @@ import type { LayoutTier } from "../shared/grid";
 import { projectIconRadius } from "../shared/icon";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 import { computeDragTranslateX, computeOverlayShift } from "../shared/slide";
-import { attachWheelPager, getTextContentWidth, isTextTruncated } from "./web";
+import { attachTypeToSearch, attachWheelPager, getTextContentWidth, isTextTruncated } from "./web";
 
 /** 翻页滑动动画时长（ms） */
 const PAGE_SLIDE_MS = 280;
@@ -382,6 +382,9 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const [gridSize, setGridSize] = useState<{ width: number; height: number } | null>(null);
 
   const gridRef = useRef<View>(null);
+  const searchInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  // 直接打字接管时，等搜索词写入后再聚焦搜索框，光标自然落在末尾
+  const pendingFocusRef = useRef(false);
   const slideX = useRef(new Animated.Value(0)).current;
   const slideAnimRef = useRef<Animated.CompositeAnimation | null>(null);
 
@@ -506,8 +509,32 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     return target >= 0 && target < pageCount;
   };
 
+  useEffect(() => {
+    if (!pendingFocusRef.current) return;
+    pendingFocusRef.current = false;
+    searchInputRef.current?.focus();
+  }, [query]);
+
   // 仅当启动台页面处于前台且聚焦时，PageUp / PageDown 才翻页
   const scope = useActionScope("launchpad");
+  const scopeActiveRef = useRef(scope !== null);
+  scopeActiveRef.current = scope !== null;
+
+  // 焦点不在搜索框时直接敲字：自动填进搜索框并聚焦
+  useEffect(() => {
+    return attachTypeToSearch({
+      isActive: () => scopeActiveRef.current,
+      onSeed: (text) => {
+        pendingFocusRef.current = true;
+        setQuery((prev) => prev + text);
+        setSearchPage(0);
+        setHovered(null);
+      },
+      onFocusRequest: () => {
+        searchInputRef.current?.focus();
+      },
+    });
+  }, []);
   useActionHandler("page.prev", () => changePage(currentPage - 1), {
     scope,
     enabled: currentPage > 0,
@@ -597,6 +624,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
         >
           <Icon name="Search" size={16} color={theme.colors.foregroundMuted} />
           <TextInput
+            ref={searchInputRef}
             value={query}
             onChangeText={changeQuery}
             placeholder="搜索项目名称或路径…"
