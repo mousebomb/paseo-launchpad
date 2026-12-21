@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- 启动台图标：圆角深蓝底板 + 3×3 纯色块网格（无细节图形，小尺寸下更抽象可辨） -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232F73"/>
+      <stop offset="1" stop-color="#0D1238"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 整体圆角底板 -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <!-- 第一行色块 -->
+  <rect x="56" y="56" width="112" height="112" rx="28" fill="#F2545B"/>
+  <rect x="200" y="56" width="112" height="112" rx="28" fill="#F7A325"/>
+  <rect x="344" y="56" width="112" height="112" rx="28" fill="#2BB99C"/>
+
+  <!-- 第二行色块 -->
+  <rect x="56" y="200" width="112" height="112" rx="28" fill="#3F8EFC"/>
+  <rect x="200" y="200" width="112" height="112" rx="28" fill="#8358F0"/>
+  <rect x="344" y="200" width="112" height="112" rx="28" fill="#EE5B9B"/>
+
+  <!-- 第三行色块 -->
+  <rect x="56" y="344" width="112" height="112" rx="28" fill="#35C46B"/>
+  <rect x="200" y="344" width="112" height="112" rx="28" fill="#3AB7E8"/>
+  <rect x="344" y="344" width="112" height="112" rx="28" fill="#FF7E3D"/>
+</svg>

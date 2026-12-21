@@ -2,6 +2,7 @@
   "id": "paseo-launchpad",
   "name": "启动台 Launchpad",
   "description": "类 macOS Launchpad 的项目大图标网格：固定分页，点击项目直接进入新建工作区流程。",
+  "icon": "assets/icon.png",
   "media": [],
   "requirements": {
     "paseo": ">=0.22.1"
