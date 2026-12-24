@@ -909,13 +909,15 @@ function LandingGhost({
     return () => anim.stop();
   }, [progress]);
 
-  const translateX = progress.interpolate({
+  // 外层用普通数字先把浮层钉在释放位置，首帧绝不会闪到左上角；
+  // 内层再用 Animated 位移到目标格中心（首帧位移 0 也正好等于释放位置）
+  const moveX = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [fromX - cellWidth / 2, toX - cellWidth / 2],
+    outputRange: [0, toX - fromX],
   });
-  const translateY = progress.interpolate({
+  const moveY = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [fromY - (iconSize + 8) / 2, toY - (iconSize + 8) / 2],
+    outputRange: [0, toY - fromY],
   });
   const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1.06, 1] });
   const opacity = progress.interpolate({
@@ -928,10 +930,21 @@ function LandingGhost({
       pointerEvents="none"
       style={[
         styles.dragGhost,
-        { width: cellWidth, transform: [{ translateX }, { translateY }] },
+        {
+          width: cellWidth,
+          transform: [
+            { translateX: fromX - cellWidth / 2 },
+            { translateY: fromY - (iconSize + 8) / 2 },
+          ],
+        },
       ]}
     >
-      <Animated.View style={[styles.dragGhostBody, { opacity, transform: [{ scale }] }]}>
+      <Animated.View
+        style={[
+          styles.dragGhostBody,
+          { opacity, transform: [{ translateX: moveX }, { translateY: moveY }, { scale }] },
+        ]}
+      >
         <GhostVisual projectRef={projectRef} styles={styles} iconSize={iconSize} />
       </Animated.View>
     </View>
@@ -1523,11 +1536,13 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   };
 
   /** 松手：按插入边界把源项目移到对应位置并保存到主机设置，同时启动落位动画 */
-  const handleDragEnd = (clientX: number, clientY: number) => {
+  const handleDragEnd = (_clientX: number, _clientY: number) => {
     if (!dragActiveRef.current) return;
+    // 用最后一次移动记录的指针坐标，避免松手事件里的 moveX/moveY 缺失时把浮层起点算到屏幕左上角
+    const point = dragPointerRef.current;
     const from = dragFromIndexRef.current;
     const insertion =
-      computeInsertionAt(clientX, clientY, currentPageRef.current) ?? dragInsertRef.current;
+      computeInsertionAt(point.x, point.y, currentPageRef.current) ?? dragInsertRef.current;
     const keys = displayKeysRef.current;
     // 插入边界是原列表中的位置：源项目在边界之前时，移除源项目会让边界左移一位
     const target =
@@ -1552,8 +1567,8 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
         landing = {
           projectRef,
           key: projectKey(projectRef),
-          fromX: clientX - screenRect.left,
-          fromY: clientY - screenRect.top,
+          fromX: point.x - screenRect.left,
+          fromY: point.y - screenRect.top,
           toX: gridRect.left - screenRect.left + column * cw + cw / 2,
           toY: gridRect.top - screenRect.top + row * ch + ch / 2,
           cellWidth: cw,
