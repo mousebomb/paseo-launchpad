@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {
   mergeProjectOrder,
   moveItem,
-  resolveDropIndex,
   resolveEdgeFlip,
+  resolveInsertionIndex,
   sameOrder,
 } from "../shared/reorder.ts";
 
@@ -50,7 +50,7 @@ test("moveItem 目标越界时钳制到末尾", () => {
   assert.deepEqual(moveItem(["a", "b", "c"], 0, 99), ["b", "c", "a"]);
 });
 
-test("resolveDropIndex 按行列把指针换算成当前页下标", () => {
+test("resolveInsertionIndex 按指针在图标左/右半边返回插入边界", () => {
   const geometry = {
     width: 700,
     height: 500,
@@ -60,13 +60,14 @@ test("resolveDropIndex 按行列把指针换算成当前页下标", () => {
     pageSize: 35,
     count: 40,
   };
-  // 第 2 行第 3 列（从 0 开始）：(2.5 * 100, 1.5 * 100) -> 下标 1 * 7 + 2 = 9
-  assert.equal(resolveDropIndex(250, 150, geometry), 9);
-  // 第二页左上角 -> 下标 35
-  assert.equal(resolveDropIndex(10, 10, { ...geometry, page: 1 }), 35);
+  // 第 2 行第 3 列（从 0 开始）：格子 x ∈ [200, 300]，项目下标 1 * 7 + 2 = 9
+  assert.equal(resolveInsertionIndex(230, 150, geometry), 9);
+  assert.equal(resolveInsertionIndex(280, 150, geometry), 10);
+  // 第二页左上角左半边 -> 插入到下标 35 之前
+  assert.equal(resolveInsertionIndex(10, 10, { ...geometry, page: 1 }), 35);
 });
 
-test("resolveDropIndex 指针在网格边缘或外侧时按最近格子处理并钳制到项目数", () => {
+test("resolveInsertionIndex 末尾空白格与网格边缘按追加/最近边界处理", () => {
   const geometry = {
     width: 700,
     height: 500,
@@ -76,13 +77,14 @@ test("resolveDropIndex 指针在网格边缘或外侧时按最近格子处理并
     pageSize: 35,
     count: 40,
   };
-  assert.equal(resolveDropIndex(700, 500, geometry), 34);
-  assert.equal(resolveDropIndex(-100, -100, geometry), 0);
-  // 第二页只有 5 个项目，指针在右下角按最后一个项目 (39) 处理
-  assert.equal(resolveDropIndex(699, 499, { ...geometry, page: 1 }), 39);
+  // 第一页满页，右下角在最后一个图标右半边 -> 插到下标 34 之后即 35
+  assert.equal(resolveInsertionIndex(700, 500, geometry), 35);
+  assert.equal(resolveInsertionIndex(-100, -100, geometry), 0);
+  // 第二页只有 5 个项目，指针在右下角空白格 -> 追加到全部项目之后
+  assert.equal(resolveInsertionIndex(699, 499, { ...geometry, page: 1 }), 40);
 });
 
-test("resolveDropIndex 无项目或无尺寸时返回 null", () => {
+test("resolveInsertionIndex 无项目或无尺寸时返回 null", () => {
   const geometry = {
     width: 700,
     height: 500,
@@ -92,8 +94,8 @@ test("resolveDropIndex 无项目或无尺寸时返回 null", () => {
     pageSize: 35,
     count: 0,
   };
-  assert.equal(resolveDropIndex(100, 100, geometry), null);
-  assert.equal(resolveDropIndex(100, 100, { ...geometry, count: 5, width: 0 }), null);
+  assert.equal(resolveInsertionIndex(100, 100, geometry), null);
+  assert.equal(resolveInsertionIndex(100, 100, { ...geometry, count: 5, width: 0 }), null);
 });
 
 test("resolveEdgeFlip 只有靠近左右边缘才返回翻页方向", () => {

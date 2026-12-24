@@ -71,10 +71,15 @@ export interface DropGeometry {
 }
 
 /**
- * 把指针相对网格左上角的坐标换算成扁平列表中的目标下标。
- * 指针移出网格时按最近边缘的格子处理；空位按最后一个项目钳制。
+ * 把指针相对网格左上角的坐标换算成扁平列表中的插入边界下标 [0, count]。
+ * 插在某个图标「之前」表示落在该图标左侧半边，落在右半边则插入到它之后；
+ * 指针在空白格或网格外时按最近格子处理，落在末尾空白处返回 count（追加到最后）。
  */
-export function resolveDropIndex(x: number, y: number, geometry: DropGeometry): number | null {
+export function resolveInsertionIndex(
+  x: number,
+  y: number,
+  geometry: DropGeometry,
+): number | null {
   const { width, height, columns, rows, page, pageSize, count } = geometry;
   if (count <= 0 || width <= 0 || height <= 0 || columns <= 0 || rows <= 0) return null;
 
@@ -83,8 +88,14 @@ export function resolveDropIndex(x: number, y: number, geometry: DropGeometry): 
   const clampedY = Math.min(Math.max(y, 0), height - 0.001);
   const column = Math.min(columns - 1, Math.floor((clampedX / width) * columns));
   const row = Math.min(rows - 1, Math.floor((clampedY / height) * rows));
-  const index = page * pageSize + row * columns + column;
-  return Math.min(Math.max(index, 0), count - 1);
+  const slot = page * pageSize + row * columns + column;
+  // 末尾没有项目的空白格：追加到全部项目之后
+  if (slot >= count) return count;
+
+  // 按指针在格子左/右半边决定插到该图标之前还是之后
+  const cellWidth = width / columns;
+  const withinCellX = clampedX - column * cellWidth;
+  return withinCellX < cellWidth / 2 ? slot : slot + 1;
 }
 
 /** 指针是否位于网格左右边缘的自动翻页区：-1 左边缘，1 右边缘，0 不在边缘 */
