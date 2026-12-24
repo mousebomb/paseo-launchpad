@@ -54,6 +54,8 @@ export const translations = defineTranslations({
       projectMenu: {
         openInNewWindow: "Open in new window",
         openInFileManager: "Open in file manager",
+        moveToFront: "Move to front",
+        moveToEnd: "Move to end",
         openInNewWindowFailed: "Couldn't open a new window",
         openInFileManagerFailed: "Couldn't open the project in the file manager",
       },
@@ -102,6 +104,8 @@ export const translations = defineTranslations({
       projectMenu: {
         openInNewWindow: "在新窗口中打开",
         openInFileManager: "在文件管理器中打开",
+        moveToFront: "移动到最前",
+        moveToEnd: "移动到最末",
         openInNewWindowFailed: "无法在新窗口中打开",
         openInFileManagerFailed: "无法在文件管理器中打开项目",
       },

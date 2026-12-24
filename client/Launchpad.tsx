@@ -1199,7 +1199,7 @@ function ProjectContextMenu({
   theme: PluginTheme;
   styles: LaunchpadStyles;
   onClose: () => void;
-  onAction: (action: ProjectMenuAction, rootPath: string) => void;
+  onAction: (action: ProjectMenuAction, projectRef: ProjectRef, rootPath: string) => void;
 }) {
   const { t } = useTranslation(translations);
   const project = useProject(menu.projectRef);
@@ -1231,8 +1231,19 @@ function ProjectContextMenu({
           const label =
             action === "openInNewWindow"
               ? t("projectMenu.openInNewWindow")
-              : t("projectMenu.openInFileManager");
-          const iconName = action === "openInNewWindow" ? "ExternalLink" : "FolderOpen";
+              : action === "openInFileManager"
+                ? t("projectMenu.openInFileManager")
+                : action === "moveToFront"
+                  ? t("projectMenu.moveToFront")
+                  : t("projectMenu.moveToEnd");
+          const iconName =
+            action === "openInNewWindow"
+              ? "ExternalLink"
+              : action === "openInFileManager"
+                ? "FolderOpen"
+                : action === "moveToFront"
+                  ? "ArrowUpToLine"
+                  : "ArrowDownToLine";
           return (
             <Pressable
               key={action}
@@ -1242,7 +1253,7 @@ function ProjectContextMenu({
               onHoverOut={() =>
                 setActiveAction((current) => (current === action ? null : current))
               }
-              onPress={() => onAction(action, project.rootPath)}
+              onPress={() => onAction(action, menu.projectRef, project.rootPath)}
               style={[styles.menuItem, activeAction === action && styles.menuItemActive]}
             >
               <Icon name={iconName} size={16} color={theme.colors.foreground} />
@@ -1396,9 +1407,13 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const visibleKeys = useMemo(() => displayRefs.map(projectKey), [displayRefs]);
   const selectedIndex = selectedKey ? visibleKeys.indexOf(selectedKey) : -1;
   const selectedRef = selectedIndex >= 0 ? displayRefs[selectedIndex] : null;
-  // 右键菜单监听在 effect 中绑定，通过 ref 读取最新的选中项目
+  // 右键菜单监听在 effect 中绑定，通过 ref 读取最新的选中项目与完整顺序
   const selectedRefRef = useRef<ProjectRef | null>(null);
   selectedRefRef.current = selectedRef;
+  const effectiveOrderRef = useRef<readonly string[]>(effectiveOrder);
+  effectiveOrderRef.current = effectiveOrder;
+  const searchingRef = useRef(searching);
+  searchingRef.current = searching;
 
   // 主机设置推送回刚保存的顺序后，清掉本地乐观顺序
   useEffect(() => {
@@ -2086,8 +2101,27 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   };
 
   /** 执行项目右键菜单动作，失败时用 toast 提示 */
-  const handleProjectMenuAction = (action: ProjectMenuAction, rootPath: string) => {
+  const handleProjectMenuAction = (
+    action: ProjectMenuAction,
+    projectRef: ProjectRef,
+    rootPath: string,
+  ) => {
     setContextMenu(null);
+    // 排序动作：复用拖拽的乐观顺序与保存流程，并把页面翻到图标新位置所在页
+    if (action === "moveToFront" || action === "moveToEnd") {
+      if (searchingRef.current) return;
+      const order = effectiveOrderRef.current;
+      const key = projectKey(projectRef);
+      const from = order.indexOf(key);
+      if (from < 0) return;
+      const target = action === "moveToFront" ? 0 : order.length - 1;
+      if (target === from) return;
+      const next = moveItem(order, from, target);
+      setPendingOrder(next);
+      void persistOrder(next);
+      if (pageSize > 0) changePageRef.current(Math.floor(target / pageSize));
+      return;
+    }
     const host = desktopHost;
     if (!host) return;
     const run =
@@ -2110,10 +2144,15 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
         if (dragActiveRef.current) return false;
         const projectRef = selectedRefRef.current;
         if (!projectRef) return false;
+        const order = effectiveOrderRef.current;
+        // 搜索态列表按匹配得分排序，自定义顺序不可见，因此不提供排序动作
+        const orderIndex = searchingRef.current ? -1 : order.indexOf(projectKey(projectRef));
         const actions = resolveProjectMenuActions({
           hasDesktopHost: desktopHost !== null,
           localServerId,
           hostId: projectRef.hostId,
+          orderIndex,
+          orderCount: order.length,
         });
         if (actions.length === 0) return false;
         const rect = getClientRect(screenRef.current);

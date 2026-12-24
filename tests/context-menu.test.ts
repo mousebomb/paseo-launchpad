@@ -8,25 +8,78 @@ import {
 } from "../shared/context-menu.ts";
 
 test("只有桌面端且项目属于本地主机时才显示右键菜单项", () => {
-  // Electron + 本地主机：两项都显示
+  // Electron + 本地主机：打开类两项始终显示
   assert.deepEqual(
-    resolveProjectMenuActions({ hasDesktopHost: true, localServerId: "host-a", hostId: "host-a" }),
+    resolveProjectMenuActions({
+      hasDesktopHost: true,
+      localServerId: "host-a",
+      hostId: "host-a",
+      orderIndex: 0,
+      orderCount: 1,
+    }),
     ["openInNewWindow", "openInFileManager"],
   );
   // Web / 移动端没有桌面桥接：不弹菜单
   assert.deepEqual(
-    resolveProjectMenuActions({ hasDesktopHost: false, localServerId: "host-a", hostId: "host-a" }),
+    resolveProjectMenuActions({
+      hasDesktopHost: false,
+      localServerId: "host-a",
+      hostId: "host-a",
+      orderIndex: 1,
+      orderCount: 3,
+    }),
     [],
   );
   // 远端主机的项目不在本地打开
   assert.deepEqual(
-    resolveProjectMenuActions({ hasDesktopHost: true, localServerId: "host-a", hostId: "host-b" }),
+    resolveProjectMenuActions({
+      hasDesktopHost: true,
+      localServerId: "host-a",
+      hostId: "host-b",
+      orderIndex: 1,
+      orderCount: 3,
+    }),
     [],
   );
   // 本地 daemon 信息还没读到：先不弹
   assert.deepEqual(
-    resolveProjectMenuActions({ hasDesktopHost: true, localServerId: null, hostId: "host-a" }),
+    resolveProjectMenuActions({
+      hasDesktopHost: true,
+      localServerId: null,
+      hostId: "host-a",
+      orderIndex: 1,
+      orderCount: 3,
+    }),
     [],
+  );
+});
+
+test("排序动作按项目位置动态显示：最前隐藏移到最前，最末隐藏移到最末", () => {
+  const base = { hasDesktopHost: true, localServerId: "host-a", hostId: "host-a" };
+  // 中间项：两项排序动作都有
+  assert.deepEqual(
+    resolveProjectMenuActions({ ...base, orderIndex: 1, orderCount: 3 }),
+    ["openInNewWindow", "openInFileManager", "moveToFront", "moveToEnd"],
+  );
+  // 最前项：不显示「移动到最前」
+  assert.deepEqual(
+    resolveProjectMenuActions({ ...base, orderIndex: 0, orderCount: 3 }),
+    ["openInNewWindow", "openInFileManager", "moveToEnd"],
+  );
+  // 最末项：不显示「移动到最末」
+  assert.deepEqual(
+    resolveProjectMenuActions({ ...base, orderIndex: 2, orderCount: 3 }),
+    ["openInNewWindow", "openInFileManager", "moveToFront"],
+  );
+  // 单个项目：两项排序动作都不显示
+  assert.deepEqual(
+    resolveProjectMenuActions({ ...base, orderIndex: 0, orderCount: 1 }),
+    ["openInNewWindow", "openInFileManager"],
+  );
+  // 搜索态（orderIndex = -1）或不在顺序中：不显示排序动作
+  assert.deepEqual(
+    resolveProjectMenuActions({ ...base, orderIndex: -1, orderCount: 3 }),
+    ["openInNewWindow", "openInFileManager"],
   );
 });
 

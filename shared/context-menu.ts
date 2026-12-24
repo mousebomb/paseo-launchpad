@@ -21,24 +21,40 @@ export function isPrimaryContextSafePress(input: PointerPressInput): boolean {
 }
 
 /** 右键菜单可执行的项目动作 */
-export type ProjectMenuAction = "openInNewWindow" | "openInFileManager";
+export type ProjectMenuAction =
+  | "openInNewWindow"
+  | "openInFileManager"
+  | "moveToFront"
+  | "moveToEnd";
 
-/** 菜单项可用性输入：是否桌面端（Electron）、本地 daemon 的 serverId、项目所属主机 */
+/**
+ * 菜单项可用性输入：
+ * - 是否桌面端（Electron）、本地 daemon 的 serverId、项目所属主机；
+ * - 项目在完整自定义顺序中的下标与项目总数（搜索态传 -1 表示不参与排序）。
+ */
 export interface ProjectMenuContext {
   hasDesktopHost: boolean;
   localServerId: string | null;
   hostId: string;
+  orderIndex: number;
+  orderCount: number;
 }
 
 /**
  * 计算右键菜单应显示的动作列表。
- * 两项动作都依赖 Paseo 桌面端预加载桥接，且只对本机 daemon 的项目有意义，
- * 因此仅当处于桌面端且项目属于本地主机时返回动作；其余情况不弹菜单。
+ * 打开类动作依赖 Paseo 桌面端预加载桥接，且只对本机 daemon 的项目有意义，
+ * 因此仅当处于桌面端且项目属于本地主机时才返回动作；其余情况不弹菜单。
+ * 排序类动作按当前顺序位置动态显示：最前项不显示「移动到最前」，
+ * 最末项不显示「移动到最末」，单个项目或搜索态（orderIndex < 0）两项都不显示。
  */
 export function resolveProjectMenuActions(input: ProjectMenuContext): ProjectMenuAction[] {
   if (!input.hasDesktopHost) return [];
   if (!input.localServerId || input.localServerId !== input.hostId) return [];
-  return ["openInNewWindow", "openInFileManager"];
+  const actions: ProjectMenuAction[] = ["openInNewWindow", "openInFileManager"];
+  if (input.orderIndex < 0 || input.orderCount <= 0) return actions;
+  if (input.orderIndex > 0) actions.push("moveToFront");
+  if (input.orderIndex < input.orderCount - 1) actions.push("moveToEnd");
+  return actions;
 }
 
 /** 本地文件管理器 target 的最小形状（Paseo 桌面端 listTargets 返回值） */
