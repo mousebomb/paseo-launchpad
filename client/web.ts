@@ -4,6 +4,7 @@ import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 import { classifyTypeToSearchKey } from "../shared/type-to-search";
 import { classifyNavigationKey } from "../shared/navigation";
 import type { GridDirection } from "../shared/navigation";
+import { isPrimaryContextSafePress } from "../shared/context-menu";
 
 // 本插件不引入 DOM 类型库，这里只声明用到的浏览器事件形状
 interface WheelLikeEvent {
@@ -71,10 +72,11 @@ export function measureWindowRect(target: unknown): Promise<ClientRect | null> {
   });
 }
 
-// 指针拖拽需要区分鼠标（按下移动即拖拽）与触摸（长按后才拖拽）
+// 指针拖拽需要区分鼠标（按下移动即拖拽）与触摸（长按后才拖拽），并识别右键 / Ctrl+点击菜单
 interface PointerLikeEvent {
   pointerType?: string;
   button?: number;
+  ctrlKey?: boolean;
 }
 
 interface PointerDocument {
@@ -94,6 +96,8 @@ interface PointerDocument {
 let lastPointerType = "mouse";
 /** 最近一次按下的鼠标按键（0 为主键） */
 let lastPointerButton = 0;
+/** 最近一次按下时是否按着 Ctrl（macOS 上 Ctrl+点击 等效右键菜单） */
+let lastPointerCtrlKey = false;
 
 /**
  * 监听 document 捕获阶段的 pointerdown，记录指针类型与按键：
@@ -108,6 +112,7 @@ export function attachPointerTypeTracker(): () => void {
   const onPointerDown = (event: PointerLikeEvent) => {
     lastPointerType = event.pointerType || "mouse";
     lastPointerButton = typeof event.button === "number" ? event.button : 0;
+    lastPointerCtrlKey = Boolean(event.ctrlKey);
   };
   document.addEventListener("pointerdown", onPointerDown, true);
   return () => {
@@ -120,9 +125,13 @@ export function getLastPointerType(): string {
   return lastPointerType;
 }
 
-/** 最近一次按下是否为主键（右键/中键不触发拖拽） */
+/** 最近一次按下是否为可触发点击 / 拖拽的普通主键（右键、中键、macOS Ctrl+点击 不触发） */
 export function isPrimaryPointerButton(): boolean {
-  return lastPointerButton === 0;
+  return isPrimaryContextSafePress({
+    pointerType: lastPointerType,
+    button: lastPointerButton,
+    ctrlKey: lastPointerCtrlKey,
+  });
 }
 
 /**

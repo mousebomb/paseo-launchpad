@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   computeMenuPlacement,
+  isPrimaryContextSafePress,
   pickFileManagerTarget,
   resolveProjectMenuActions,
 } from "../shared/context-menu.ts";
@@ -89,6 +90,19 @@ test("翻边后仍越界时夹在容器边距内", () => {
     containerHeight: 700,
   });
   assert.deepEqual(nearTopLeft, { left: 8, top: 8 });
+});
+
+test("主键按压判定排除右键与 macOS Ctrl+点击（上下文菜单），触摸始终有效", () => {
+  // 鼠标主键、触控笔主键：普通按压
+  assert.equal(isPrimaryContextSafePress({ pointerType: "mouse", button: 0, ctrlKey: false }), true);
+  assert.equal(isPrimaryContextSafePress({ pointerType: "pen", button: 0, ctrlKey: false }), true);
+  // 右键 / 中键：交给上下文菜单或忽略
+  assert.equal(isPrimaryContextSafePress({ pointerType: "mouse", button: 2, ctrlKey: false }), false);
+  assert.equal(isPrimaryContextSafePress({ pointerType: "mouse", button: 1, ctrlKey: false }), false);
+  // macOS Ctrl+点击（button 仍为 0）：等效右键菜单，不能当作普通点击
+  assert.equal(isPrimaryContextSafePress({ pointerType: "mouse", button: 0, ctrlKey: true }), false);
+  // 触摸没有 button/ctrl 语义，始终是普通按压
+  assert.equal(isPrimaryContextSafePress({ pointerType: "touch", button: 0, ctrlKey: true }), true);
 });
 
 test("容器比菜单还小时贴住边距不出现负坐标", () => {

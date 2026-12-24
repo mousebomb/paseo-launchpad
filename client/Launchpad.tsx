@@ -457,6 +457,7 @@ function ProjectCell({
   onDragMove,
   onDragEnd,
   onDragCancel,
+  onPressActiveChange,
 }: {
   projectRef: ProjectRef;
   /** 当前项目在扁平显示顺序中的下标 */
@@ -499,6 +500,8 @@ function ProjectCell({
   onDragMove: (clientX: number, clientY: number) => void;
   onDragEnd: (clientX: number, clientY: number) => void;
   onDragCancel: () => void;
+  /** 按压候选状态变化（按下到松手期间为 true）：期间屏蔽翻页 / 键盘 / 打字搜索 */
+  onPressActiveChange: (active: boolean) => void;
 }) {
   const { t } = useTranslation(translations);
   const project = useProject(projectRef);
@@ -588,6 +591,15 @@ function ProjectCell({
   dragDisabledRef.current = dragDisabled;
   const openRef = useRef<() => void>(() => {});
   openRef.current = () => onOpen(projectRef);
+  // 按压候选标记上报给父级：按下到松手期间禁止翻页 / 键盘 / 打字搜索改页
+  const pressActiveRef = useRef(false);
+  const pressActiveChangeRef = useRef(onPressActiveChange);
+  pressActiveChangeRef.current = onPressActiveChange;
+  const setPressActive = (active: boolean) => {
+    if (pressActiveRef.current === active) return;
+    pressActiveRef.current = active;
+    pressActiveChangeRef.current(active);
+  };
 
   const clearPressTimer = () => {
     if (pressTimerRef.current !== null) {
@@ -608,6 +620,7 @@ function ProjectCell({
   useEffect(() => {
     return () => {
       clearPressTimer();
+      setPressActive(false);
       if (suppressPressTimerRef.current !== null) {
         clearTimeout(suppressPressTimerRef.current);
         suppressPressTimerRef.current = null;
@@ -649,6 +662,7 @@ function ProjectCell({
         },
         onPanResponderGrant: (_event, gesture) => {
           suppressPressRef.current = true;
+          setPressActive(true);
           if (suppressPressTimerRef.current !== null) {
             clearTimeout(suppressPressTimerRef.current);
             suppressPressTimerRef.current = null;
@@ -703,6 +717,7 @@ function ProjectCell({
         },
         onPanResponderRelease: () => {
           clearPressTimer();
+          setPressActive(false);
           const wasDragging = dragModeRef.current;
           dragModeRef.current = false;
           if (wasDragging) {
@@ -715,6 +730,7 @@ function ProjectCell({
         },
         onPanResponderTerminate: () => {
           clearPressTimer();
+          setPressActive(false);
           if (dragModeRef.current) {
             dragModeRef.current = false;
             dragCallbacksRef.current.onDragCancel();
@@ -1453,6 +1469,8 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const gridWindowRectRef = useRef<ClientRect | null>(null);
   const screenWindowRectRef = useRef<ClientRect | null>(null);
   const dragActiveRef = useRef(false);
+  // 有项目格子处于按压候选期（按下到松手 / 起拖前）：期间禁止通过滚轮、键盘、打字搜索翻页或改词
+  const pressCandidateRef = useRef(false);
   const dragPointerRef = useRef({ x: 0, y: 0 });
   const dragFromIndexRef = useRef(-1);
   const dragInsertRef = useRef(-1);
@@ -1634,11 +1652,19 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     }
   };
 
+  /** 项目格子按压候选状态变化（按下到松手期间屏蔽翻页 / 键盘 / 打字搜索） */
+  const handlePressActiveChange = (active: boolean) => {
+    pressCandidateRef.current = active;
+  };
+
   /** 拖拽开始：记录源项目并显示浮层 */
   const handleDragStart = (index: number, clientX: number, clientY: number) => {
     if (searching) return;
     const projectRef = displayRefs[index];
     if (!projectRef) return;
+    // 源项目必须仍在当前页：防止按压候选期间页面被意外切换导致拖错项目、写错顺序
+    const pageSizeNow = geometryRef.current.pageSize;
+    if (pageSizeNow > 0 && Math.floor(index / pageSizeNow) !== currentPageRef.current) return;
     refreshDragRects();
     clearEdgeTimer();
     setLandingGhost(null);
@@ -1949,7 +1975,8 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   // 焦点不在搜索框时直接敲字：自动填进搜索框并聚焦
   useEffect(() => {
     return attachTypeToSearch({
-      isActive: () => scopeActiveRef.current && !dragActiveRef.current,
+      isActive: () =>
+        scopeActiveRef.current && !dragActiveRef.current && !pressCandidateRef.current,
       onSeed: (text) => {
         pendingFocusRef.current = true;
         setQuery((prev) => prev + text);
@@ -1964,7 +1991,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   useActionHandler(
     "page.prev",
     () => {
-      if (dragActiveRef.current) return;
+      if (dragActiveRef.current || pressCandidateRef.current) return;
       changePage(currentPage - 1);
     },
     {
@@ -1975,7 +2002,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   useActionHandler(
     "page.next",
     () => {
-      if (dragActiveRef.current) return;
+      if (dragActiveRef.current || pressCandidateRef.current) return;
       changePage(currentPage + 1);
     },
     {
@@ -1991,17 +2018,17 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   });
   wheelCallbacksRef.current = {
     canPage: (direction) => {
-      if (dragActiveRef.current) return false;
+      if (dragActiveRef.current || pressCandidateRef.current) return false;
       const target = currentPage + direction;
       return target >= 0 && target < pageCount;
     },
     onPage: (direction) => {
-      if (dragActiveRef.current) return;
+      if (dragActiveRef.current || pressCandidateRef.current) return;
       // 竖向滚轮：离散翻页，页码变化后由同步 effect 播放滑动动画
       changePage(currentPage + direction);
     },
     onDrag: (offset) => {
-      if (dragActiveRef.current) return;
+      if (dragActiveRef.current || pressCandidateRef.current) return;
       // 横向触控板：页面条实时跟随手指位移（正 offset = 朝下一页，页面向左移动）
       setContextMenu(null);
       const width = widthRef.current;
@@ -2013,7 +2040,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
       );
     },
     onDragEnd: (direction, _offset) => {
-      if (dragActiveRef.current) return;
+      if (dragActiveRef.current || pressCandidateRef.current) return;
       const width = widthRef.current;
       if (width <= 0) return;
       if (direction === 0) {
@@ -2130,7 +2157,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   });
   navigationCallbacksRef.current = {
     onMove: (direction) => {
-      if (dragActiveRef.current) return;
+      if (dragActiveRef.current || pressCandidateRef.current) return;
       const count = displayRefs.length;
       if (count === 0) return;
       const currentIndex = selectedKey ? visibleKeys.indexOf(selectedKey) : -1;
@@ -2149,7 +2176,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
       }
     },
     onConfirm: () => {
-      if (dragActiveRef.current) return false;
+      if (dragActiveRef.current || pressCandidateRef.current) return false;
       if (!selectedRef) return false;
       openProject(selectedRef);
       return true;
@@ -2302,6 +2329,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
                   onDragMove={handleDragMove}
                   onDragEnd={handleDragEnd}
                   onDragCancel={cancelDrag}
+                  onPressActiveChange={handlePressActiveChange}
                   shaking={
                     animationsEnabled &&
                     dragState !== null &&

@@ -3,6 +3,23 @@
  * 不依赖 React / DOM，便于单测。
  */
 
+/** pointerdown 事件中与上下文菜单判定相关的最小字段 */
+export interface PointerPressInput {
+  pointerType: string;
+  button: number;
+  ctrlKey: boolean;
+}
+
+/**
+ * 判断这次 pointerdown 是否按普通主键按压处理（用于项目格子的点击 / 长按 / 拖拽）。
+ * 触摸始终算普通按压；鼠标 / 触控笔排除右键、中键以及 macOS 的 Ctrl+点击（等效右键菜单），
+ * 避免弹出右键菜单的同时又在松手时打开项目。
+ */
+export function isPrimaryContextSafePress(input: PointerPressInput): boolean {
+  if (input.pointerType === "touch") return true;
+  return input.button === 0 && !input.ctrlKey;
+}
+
 /** 右键菜单可执行的项目动作 */
 export type ProjectMenuAction = "openInNewWindow" | "openInFileManager";
 
