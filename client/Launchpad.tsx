@@ -25,6 +25,7 @@ import {
   DRAG_EDGE_FLIP_DELAY_MS,
   DRAG_LONG_PRESS_MS,
   DRAG_PRESS_MOVE_TOLERANCE,
+  DRAG_START_DISTANCE,
   mergeProjectOrder,
   moveItem,
   resolveEdgeFlip,
@@ -572,8 +573,11 @@ function ProjectCell({
     };
   }, []);
 
-  // 长按进入拖拽模式：按下后启动计时，到点且位移未超容差才进入拖拽
+  // 拖拽模式入口按指针类型分流：
+  // - 鼠标 / 触控笔：按下后移动超过 DRAG_START_DISTANCE 立即进入拖拽；
+  // - 触屏：长按 DRAG_LONG_PRESS_MS 且位移未超容差进入拖拽，提前滑动让位给翻页。
   const dragModeRef = useRef(false);
+  const pointerIsTouchRef = useRef(true);
   const pressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointerMovedRef = useRef(false);
   const pointerRef = useRef({ x: 0, y: 0 });
@@ -626,8 +630,8 @@ function ProjectCell({
     onDragCancel,
   };
 
-  // 格子外层统一接管指针：按下启动长按计时，到点进入拖拽模式；
-  // 未进入拖拽时允许网格翻页手势抢占（触屏滑动），鼠标移动不会翻页
+  // 格子外层统一接管指针：鼠标移动起拖、触屏长按起拖；
+  // 未进入拖拽时允许网格翻页手势抢占（仅触屏），鼠标移动不会翻页
   const dragPanResponder = useMemo(
     () =>
       PanResponder.create({
@@ -652,8 +656,11 @@ function ProjectCell({
           pointerMovedRef.current = false;
           dragModeRef.current = false;
           pointerRef.current = { x: gesture.x0, y: gesture.y0 };
+          const isTouch = Platform.OS !== "web" || getLastPointerType() === "touch";
+          pointerIsTouchRef.current = isTouch;
           clearPressTimer();
-          if (dragDisabledRef.current) return;
+          // 只有触屏走长按计时；鼠标 / 触控笔在移动超过起拖距离时直接进入拖拽
+          if (!isTouch || dragDisabledRef.current) return;
           pressTimerRef.current = setTimeout(() => {
             pressTimerRef.current = null;
             if (dragDisabledRef.current || pointerMovedRef.current) return;
@@ -671,10 +678,25 @@ function ProjectCell({
             dragCallbacksRef.current.onDragMove(gesture.moveX, gesture.moveY);
             return;
           }
-          // 长按候选期间位移超过容差：取消长按（触屏让位给网格翻页）
-          if (!pointerMovedRef.current && Math.hypot(gesture.dx, gesture.dy) > DRAG_PRESS_MOVE_TOLERANCE) {
+          const distance = Math.hypot(gesture.dx, gesture.dy);
+          if (pointerIsTouchRef.current) {
+            // 长按候选期间位移超过容差：取消长按（触屏让位给网格翻页）
+            if (!pointerMovedRef.current && distance > DRAG_PRESS_MOVE_TOLERANCE) {
+              pointerMovedRef.current = true;
+              clearPressTimer();
+            }
+            return;
+          }
+          // 鼠标 / 触控笔：移动超过起拖距离立即进入拖拽模式
+          if (!pointerMovedRef.current && distance > DRAG_START_DISTANCE) {
             pointerMovedRef.current = true;
-            clearPressTimer();
+            if (dragDisabledRef.current) return;
+            dragModeRef.current = true;
+            dragCallbacksRef.current.onDragStart(
+              indexRef.current,
+              gesture.moveX,
+              gesture.moveY,
+            );
           }
         },
         onPanResponderRelease: () => {
