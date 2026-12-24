@@ -419,6 +419,7 @@ function ProjectCell({
   selected,
   dragging,
   landingHidden,
+  animateLayout,
   dragDisabled,
   onSelect,
   onOpen,
@@ -453,6 +454,8 @@ function ProjectCell({
   dragging: boolean;
   /** 松手落位动画期间隐藏目标格内容，由浮层飞到后再显示 */
   landingHidden: boolean;
+  /** 是否启用槽位顺移动画（移动端关闭） */
+  animateLayout: boolean;
   /** 搜索态等场景禁用拖拽 */
   dragDisabled: boolean;
   onSelect: () => void;
@@ -493,6 +496,13 @@ function ProjectCell({
       height: cellHeight,
     };
     if (!prev) return;
+    // 移动端关闭动画：直接落位
+    if (!animateLayout) {
+      flipAnimRef.current?.stop();
+      flipX.setValue(0);
+      flipY.setValue(0);
+      return;
+    }
     // 跨页或格子尺寸变化（换档/缩放窗口）直接落位，不做横跨页面的飞行
     if (prev.page !== pageIndex || prev.width !== cellWidth || prev.height !== cellHeight) {
       return;
@@ -521,7 +531,7 @@ function ProjectCell({
     anim.start(() => {
       if (flipAnimRef.current === anim) flipAnimRef.current = null;
     });
-  }, [slotX, slotY, pageIndex, cellWidth, cellHeight, flipX, flipY]);
+  }, [slotX, slotY, pageIndex, cellWidth, cellHeight, animateLayout, flipX, flipY]);
 
   // 卸载时停止顺移动画
   useEffect(() => {
@@ -815,6 +825,7 @@ function DragGhost({
   cellWidth,
   x,
   y,
+  animated,
 }: {
   projectRef: ProjectRef;
   styles: LaunchpadStyles;
@@ -823,11 +834,14 @@ function DragGhost({
   /** 指针相对启动台容器左上角的坐标 */
   x: number;
   y: number;
+  /** 是否启用拎起动画（移动端关闭，直接显示浮层） */
+  animated: boolean;
 }) {
-  const scale = useRef(new Animated.Value(0.9)).current;
-  const opacity = useRef(new Animated.Value(0)).current;
+  const scale = useRef(new Animated.Value(animated ? 0.9 : 1)).current;
+  const opacity = useRef(new Animated.Value(animated ? 0 : 1)).current;
 
   useEffect(() => {
+    if (!animated) return;
     const anim = Animated.parallel([
       Animated.timing(scale, {
         toValue: 1.06,
@@ -844,7 +858,7 @@ function DragGhost({
     ]);
     anim.start();
     return () => anim.stop();
-  }, [scale, opacity]);
+  }, [animated, scale, opacity]);
 
   return (
     <View
@@ -861,11 +875,17 @@ function DragGhost({
         },
       ]}
     >
-      <Animated.View
-        style={[styles.dragGhostBody, { opacity, transform: [{ scale }] }]}
-      >
-        <GhostVisual projectRef={projectRef} styles={styles} iconSize={iconSize} />
-      </Animated.View>
+      {animated ? (
+        <Animated.View
+          style={[styles.dragGhostBody, { opacity, transform: [{ scale }] }]}
+        >
+          <GhostVisual projectRef={projectRef} styles={styles} iconSize={iconSize} />
+        </Animated.View>
+      ) : (
+        <View style={styles.dragGhostBody}>
+          <GhostVisual projectRef={projectRef} styles={styles} iconSize={iconSize} />
+        </View>
+      )}
     </View>
   );
 }
@@ -1193,6 +1213,8 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const paseo = usePaseo();
   const hosts = useHosts();
   const compact = layout.compact;
+  // 动效只在 Web / 桌面端启用；移动端原生渲染动画开销大，保持无动画的跟手效果
+  const animationsEnabled = layout.platform === "web" && Platform.OS === "web";
 
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -1556,7 +1578,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     const gridRect = gridWindowRectRef.current;
     const g = geometryRef.current;
     let landing: LandingGhostState | null = null;
-    if (projectRef && screenRect && gridRect && g.width > 0 && g.height > 0) {
+    if (animationsEnabled && projectRef && screenRect && gridRect && g.width > 0 && g.height > 0) {
       const page = currentPageRef.current;
       const within = destIndex - page * g.pageSize;
       if (within >= 0 && within < g.pageSize) {
@@ -1577,7 +1599,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     }
 
     cleanupDrag();
-    if (landing) setLandingGhost(landing);
+    if (animationsEnabled && landing) setLandingGhost(landing);
     if (!moved) return;
     const next = moveItem(keys, from, target);
     setPendingOrder(next);
@@ -2134,7 +2156,8 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
                   pageIndex={pageIndex}
                   selected={selectedKey === key}
                   dragging={dragState !== null && dragState.fromIndex === flatIndex}
-                  landingHidden={landingGhost?.key === key}
+                  landingHidden={animationsEnabled && landingGhost?.key === key}
+                  animateLayout={animationsEnabled}
                   dragDisabled={searching || displayRefs.length <= 1}
                   onSelect={() => {
                     if (dragActiveRef.current || dragArmedRef.current) return;
@@ -2153,14 +2176,31 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
                 />
               );
             })}
-            <InsertionIndicator
-              styles={styles}
-              x={indicator?.x ?? 0}
-              top={indicator?.top ?? 0}
-              height={indicator?.height ?? 0}
-              visible={dragState !== null && liveIndicator !== null}
-              page={currentPage}
-            />
+            {animationsEnabled ? (
+              <InsertionIndicator
+                styles={styles}
+                x={indicator?.x ?? 0}
+                top={indicator?.top ?? 0}
+                height={indicator?.height ?? 0}
+                visible={dragState !== null && liveIndicator !== null}
+                page={currentPage}
+              />
+            ) : liveIndicator ? (
+              // 移动端不启用动画：静态显示当前插入位置
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.insertIndicator,
+                  {
+                    height: liveIndicator.height,
+                    transform: [
+                      { translateX: liveIndicator.x },
+                      { translateY: liveIndicator.top },
+                    ],
+                  },
+                ]}
+              />
+            ) : null}
           </Animated.View>
         ) : null}
       </View>
@@ -2229,9 +2269,10 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
           cellWidth={cellWidth}
           x={dragState.localX}
           y={dragState.localY}
+          animated={animationsEnabled}
         />
       ) : null}
-      {landingGhost ? (
+      {animationsEnabled && landingGhost ? (
         <LandingGhost
           projectRef={landingGhost.projectRef}
           styles={styles}
