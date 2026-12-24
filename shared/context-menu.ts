@@ -3,6 +3,21 @@
  * 不依赖 React / DOM，便于单测。
  */
 
+/** 项目格子 DOM id 前缀，用于右键时从事件目标反查实际被点击的项目 */
+const PROJECT_CELL_ID_PREFIX = "launchpad-project-";
+
+/** 生成项目格子的 DOM id（Web 端挂在 Pressable 的 nativeID 上） */
+export function projectCellId(key: string): string {
+  return `${PROJECT_CELL_ID_PREFIX}${key}`;
+}
+
+/** 从 DOM id 解析项目 key；不是项目格子或为空时返回 null */
+export function parseProjectCellId(id: string | null | undefined): string | null {
+  if (!id || !id.startsWith(PROJECT_CELL_ID_PREFIX)) return null;
+  const key = id.slice(PROJECT_CELL_ID_PREFIX.length);
+  return key.length > 0 ? key : null;
+}
+
 /** pointerdown 事件中与上下文菜单判定相关的最小字段 */
 export interface PointerPressInput {
   pointerType: string;

@@ -4,7 +4,7 @@ import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 import { classifyTypeToSearchKey } from "../shared/type-to-search";
 import { classifyNavigationKey } from "../shared/navigation";
 import type { GridDirection } from "../shared/navigation";
-import { isPrimaryContextSafePress } from "../shared/context-menu";
+import { isPrimaryContextSafePress, parseProjectCellId } from "../shared/context-menu";
 
 // 本插件不引入 DOM 类型库，这里只声明用到的浏览器事件形状
 interface WheelLikeEvent {
@@ -203,12 +203,17 @@ interface ContextMenuTargetElement {
 }
 
 export interface ProjectContextMenuCallbacks {
-  /** 右键落在项目格子上时触发；返回 true 表示接管并屏蔽默认菜单 */
-  onContextMenu(position: { x: number; y: number }): boolean;
+  /** 右键落在项目格子上时触发；projectKey 为实际被右键的项目，返回 true 表示接管并屏蔽默认菜单 */
+  onContextMenu(position: { x: number; y: number; projectKey: string }): boolean;
+}
+
+/** 右键目标元素的最小形状：项目格子 DOM 元素（读取 nativeID 映射出的 id） */
+interface InteractiveElement {
+  getAttribute?(name: string): string | null;
 }
 
 /** 向上找到最近的可交互元素（项目格子是 role="button" 的 Pressable） */
-function closestInteractive(target: unknown): boolean {
+function closestInteractive(target: unknown): unknown {
   let node = target as
     | { closest?: (selector: string) => unknown; parentElement?: unknown }
     | null
@@ -217,13 +222,14 @@ function closestInteractive(target: unknown): boolean {
   if (node && typeof node.closest !== "function") {
     node = node.parentElement as typeof node;
   }
-  if (!node || typeof node.closest !== "function") return false;
-  return Boolean(node.closest('[role="button"]'));
+  if (!node || typeof node.closest !== "function") return null;
+  return node.closest('[role="button"]') ?? null;
 }
 
 /**
  * 给网格区域挂上项目右键菜单监听：
  * 只在右键落在项目格子上时回调并阻止默认菜单；网格空白或空格子不接管。
+ * 通过事件目标所在格子的 DOM id 确定被右键的项目，避免误用键盘/悬停的当前选中项。
  * target 在 Web 端是 View 对应的 DOM 元素；原生端直接返回空清理函数。
  */
 export function attachProjectContextMenu(
@@ -240,8 +246,16 @@ export function attachProjectContextMenu(
   }
 
   const onContextMenu = (event: ContextMenuEventLike) => {
-    if (!closestInteractive(event.target)) return;
-    const handled = callbacks.onContextMenu({ x: event.clientX, y: event.clientY });
+    const cell = closestInteractive(event.target) as InteractiveElement | null;
+    if (!cell) return;
+    const cellId = typeof cell.getAttribute === "function" ? cell.getAttribute("id") : null;
+    const cellKey = parseProjectCellId(cellId);
+    if (!cellKey) return;
+    const handled = callbacks.onContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      projectKey: cellKey,
+    });
     if (!handled) return;
     event.preventDefault();
     event.stopPropagation();

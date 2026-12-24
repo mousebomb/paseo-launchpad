@@ -3,7 +3,9 @@ import test from "node:test";
 import {
   computeMenuPlacement,
   isPrimaryContextSafePress,
+  parseProjectCellId,
   pickFileManagerTarget,
+  projectCellId,
   resolveProjectMenuActions,
 } from "../shared/context-menu.ts";
 
@@ -92,6 +94,17 @@ test("挑选本地文件管理器 target，忽略编辑器 target", () => {
   assert.equal(pickFileManagerTarget(targets)?.id, "finder");
   assert.equal(pickFileManagerTarget([{ id: "vscode", kind: "editor" }]), null);
   assert.equal(pickFileManagerTarget([]), null);
+});
+
+test("项目格子 DOM id 与项目 key 可互相解析，非格子 id 返回 null", () => {
+  const id = projectCellId("host-a:project-1");
+  assert.equal(id, "launchpad-project-host-a:project-1");
+  assert.equal(parseProjectCellId(id), "host-a:project-1");
+  // 其他元素的 id、空 id、只有前缀的 id 都不算项目格子
+  assert.equal(parseProjectCellId(null), null);
+  assert.equal(parseProjectCellId(""), null);
+  assert.equal(parseProjectCellId("launchpad-project-"), null);
+  assert.equal(parseProjectCellId("other-host-a:project-1"), null);
 });
 
 test("右键菜单默认出现在指针右下方", () => {

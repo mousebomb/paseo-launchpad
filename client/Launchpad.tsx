@@ -17,7 +17,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { Animated, Easing, PanResponder, Platform, Pressable, Text, View } from "react-native";
 import type { LayoutChangeEvent } from "react-native";
-import { computeMenuPlacement, resolveProjectMenuActions } from "../shared/context-menu";
+import { computeMenuPlacement, projectCellId, resolveProjectMenuActions } from "../shared/context-menu";
 import type { ProjectMenuAction } from "../shared/context-menu";
 import { orderSettings, orderSettingsRpc } from "../shared/settings";
 import type { OrderSettings } from "../shared/settings";
@@ -810,6 +810,7 @@ function ProjectCell({
       {...dragPanResponder.panHandlers}
     >
       <Pressable
+        nativeID={projectCellId(projectKey(projectRef))}
         accessibilityRole="button"
         accessibilityLabel={t("project.openLabel", { project: project.displayName })}
         onPress={() => {
@@ -1406,13 +1407,14 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const visibleKeys = useMemo(() => displayRefs.map(projectKey), [displayRefs]);
   const selectedIndex = selectedKey ? visibleKeys.indexOf(selectedKey) : -1;
   const selectedRef = selectedIndex >= 0 ? displayRefs[selectedIndex] : null;
-  // 右键菜单监听在 effect 中绑定，通过 ref 读取最新的选中项目与完整顺序
-  const selectedRefRef = useRef<ProjectRef | null>(null);
-  selectedRefRef.current = selectedRef;
+  // 右键回调通过 ref 读取最新的完整顺序、搜索态与项目映射
   const effectiveOrderRef = useRef<readonly string[]>(effectiveOrder);
   effectiveOrderRef.current = effectiveOrder;
   const searchingRef = useRef(searching);
   searchingRef.current = searching;
+  // 右键回调通过 DOM id 反查项目快照，需读取最新映射
+  const projectByKeyRef = useRef(projectByKey);
+  projectByKeyRef.current = projectByKey;
 
   // 主机设置推送回刚保存的顺序后，清掉本地乐观顺序
   useEffect(() => {
@@ -2137,9 +2139,10 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   // 右键项目图标：仅桌面端且项目属于本地主机时弹出菜单，否则不接管默认右键
   useEffect(() => {
     return attachProjectContextMenu(gridRef.current, {
-      onContextMenu: ({ x, y }) => {
+      onContextMenu: ({ x, y, projectKey: cellKey }) => {
         if (dragActiveRef.current) return false;
-        const projectRef = selectedRefRef.current;
+        // 以实际右键命中的格子为准，不能用方向键/悬停留下的当前选中项
+        const projectRef = projectByKeyRef.current.get(cellKey);
         if (!projectRef) return false;
         const order = effectiveOrderRef.current;
         // 搜索态列表按匹配得分排序，自定义顺序不可见，因此不提供排序动作
