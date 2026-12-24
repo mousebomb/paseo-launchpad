@@ -22,7 +22,7 @@ export function isPrimaryContextSafePress(input: PointerPressInput): boolean {
 
 /** 右键菜单可执行的项目动作 */
 export type ProjectMenuAction =
-  | "openInNewWindow"
+  | "openNewWorkspace"
   | "openInFileManager"
   | "moveToFront"
   | "moveToEnd";
@@ -42,15 +42,15 @@ export interface ProjectMenuContext {
 
 /**
  * 计算右键菜单应显示的动作列表。
- * 打开类动作依赖 Paseo 桌面端预加载桥接，且只对本机 daemon 的项目有意义，
- * 因此仅当处于桌面端且项目属于本地主机时才返回动作；其余情况不弹菜单。
+ * 菜单只对桌面端本机 daemon 的项目开放（文件管理器动作依赖桌面端预加载桥接），
+ * 其余情况不弹菜单。首项为与左键点击等价的「新建工作区」。
  * 排序类动作按当前顺序位置动态显示：最前项不显示「移动到最前」，
  * 最末项不显示「移动到最末」，单个项目或搜索态（orderIndex < 0）两项都不显示。
  */
 export function resolveProjectMenuActions(input: ProjectMenuContext): ProjectMenuAction[] {
   if (!input.hasDesktopHost) return [];
   if (!input.localServerId || input.localServerId !== input.hostId) return [];
-  const actions: ProjectMenuAction[] = ["openInNewWindow", "openInFileManager"];
+  const actions: ProjectMenuAction[] = ["openNewWorkspace", "openInFileManager"];
   if (input.orderIndex < 0 || input.orderCount <= 0) return actions;
   if (input.orderIndex > 0) actions.push("moveToFront");
   if (input.orderIndex < input.orderCount - 1) actions.push("moveToEnd");

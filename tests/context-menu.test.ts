@@ -17,7 +17,7 @@ test("只有桌面端且项目属于本地主机时才显示右键菜单项", ()
       orderIndex: 0,
       orderCount: 1,
     }),
-    ["openInNewWindow", "openInFileManager"],
+    ["openNewWorkspace", "openInFileManager"],
   );
   // Web / 移动端没有桌面桥接：不弹菜单
   assert.deepEqual(
@@ -59,27 +59,27 @@ test("排序动作按项目位置动态显示：最前隐藏移到最前，最�
   // 中间项：两项排序动作都有
   assert.deepEqual(
     resolveProjectMenuActions({ ...base, orderIndex: 1, orderCount: 3 }),
-    ["openInNewWindow", "openInFileManager", "moveToFront", "moveToEnd"],
+    ["openNewWorkspace", "openInFileManager", "moveToFront", "moveToEnd"],
   );
   // 最前项：不显示「移动到最前」
   assert.deepEqual(
     resolveProjectMenuActions({ ...base, orderIndex: 0, orderCount: 3 }),
-    ["openInNewWindow", "openInFileManager", "moveToEnd"],
+    ["openNewWorkspace", "openInFileManager", "moveToEnd"],
   );
   // 最末项：不显示「移动到最末」
   assert.deepEqual(
     resolveProjectMenuActions({ ...base, orderIndex: 2, orderCount: 3 }),
-    ["openInNewWindow", "openInFileManager", "moveToFront"],
+    ["openNewWorkspace", "openInFileManager", "moveToFront"],
   );
   // 单个项目：两项排序动作都不显示
   assert.deepEqual(
     resolveProjectMenuActions({ ...base, orderIndex: 0, orderCount: 1 }),
-    ["openInNewWindow", "openInFileManager"],
+    ["openNewWorkspace", "openInFileManager"],
   );
   // 搜索态（orderIndex = -1）或不在顺序中：不显示排序动作
   assert.deepEqual(
     resolveProjectMenuActions({ ...base, orderIndex: -1, orderCount: 3 }),
-    ["openInNewWindow", "openInFileManager"],
+    ["openNewWorkspace", "openInFileManager"],
   );
 });
 

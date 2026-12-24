@@ -37,7 +37,6 @@ import type { InsertionLinePosition } from "../shared/reorder";
 import {
   getDesktopHost,
   openProjectInFileManager,
-  openProjectInNewWindow,
   readLocalServerId,
 } from "./desktop";
 import {
@@ -1229,16 +1228,16 @@ function ProjectContextMenu({
       >
         {menu.actions.map((action) => {
           const label =
-            action === "openInNewWindow"
-              ? t("projectMenu.openInNewWindow")
+            action === "openNewWorkspace"
+              ? t("projectMenu.openNewWorkspace")
               : action === "openInFileManager"
                 ? t("projectMenu.openInFileManager")
                 : action === "moveToFront"
                   ? t("projectMenu.moveToFront")
                   : t("projectMenu.moveToEnd");
           const iconName =
-            action === "openInNewWindow"
-              ? "ExternalLink"
+            action === "openNewWorkspace"
+              ? "Plus"
               : action === "openInFileManager"
                 ? "FolderOpen"
                 : action === "moveToFront"
@@ -2122,18 +2121,16 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
       if (pageSize > 0) changePageRef.current(Math.floor(target / pageSize));
       return;
     }
+    // 新建工作区：与左键点击项目完全一致，走原生 open 流程
+    if (action === "openNewWorkspace") {
+      openProject(projectRef);
+      return;
+    }
+    // 其余打开动作只剩系统文件管理器
     const host = desktopHost;
     if (!host) return;
-    const run =
-      action === "openInNewWindow"
-        ? openProjectInNewWindow(host, rootPath)
-        : openProjectInFileManager(host, rootPath);
-    run.catch(() => {
-      toast.error(
-        action === "openInNewWindow"
-          ? t("projectMenu.openInNewWindowFailed")
-          : t("projectMenu.openInFileManagerFailed"),
-      );
+    openProjectInFileManager(host, rootPath).catch(() => {
+      toast.error(t("projectMenu.openInFileManagerFailed"));
     });
   };
 

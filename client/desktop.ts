@@ -11,9 +11,6 @@ export type DesktopOpenTarget = DesktopTargetLike;
  */
 export interface PaseoDesktopHost {
   invoke(command: string, args?: unknown): Promise<unknown>;
-  window: {
-    openNew(options: { pendingOpenProjectPath?: string }): Promise<void>;
-  };
   editor: {
     listTargets(input: { workspacePath?: string }): Promise<DesktopOpenTarget[]>;
     openTarget(input: { editorId: string; workspacePath: string }): Promise<void>;
@@ -30,7 +27,6 @@ export function getDesktopHost(): PaseoDesktopHost | null {
   if (!host || typeof host !== "object") return null;
   const candidate = host as Partial<PaseoDesktopHost>;
   if (typeof candidate.invoke !== "function") return null;
-  if (typeof candidate.window?.openNew !== "function") return null;
   if (typeof candidate.editor?.listTargets !== "function") return null;
   if (typeof candidate.editor?.openTarget !== "function") return null;
   return candidate as PaseoDesktopHost;
@@ -44,14 +40,6 @@ export async function readLocalServerId(host: PaseoDesktopHost): Promise<string 
   if (typeof serverId !== "string") return null;
   const trimmed = serverId.trim();
   return trimmed.length > 0 ? trimmed : null;
-}
-
-/** 用项目根目录打开新的 Paseo 桌面窗口（与原生侧边栏项目菜单同一调用） */
-export async function openProjectInNewWindow(
-  host: PaseoDesktopHost,
-  rootPath: string,
-): Promise<void> {
-  await host.window.openNew({ pendingOpenProjectPath: rootPath });
 }
 
 /** 用系统文件管理器（Finder / Explorer / Files）打开项目根目录 */
