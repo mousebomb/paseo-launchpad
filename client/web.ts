@@ -96,8 +96,10 @@ let lastPointerType = "mouse";
 let lastPointerButton = 0;
 
 /**
- * 监听 document 捕获阶段的 pointerdown，记录指针类型与按键，
- * 供项目格子的 onPressIn 判断该立即允许拖拽还是等待长按。原生端返回空清理函数。
+ * 监听 document 捕获阶段的 pointerdown，记录指针类型与按键：
+ * - 网格翻页手势据此只响应触摸指针（Web / 桌面端鼠标与触控笔不翻页）；
+ * - 项目格子据此判断是否为主键按下，避免右键抢占上下文菜单。
+ * 原生端返回空清理函数。
  */
 export function attachPointerTypeTracker(): () => void {
   if (Platform.OS !== "web") return () => {};

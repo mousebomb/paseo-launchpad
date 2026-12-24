@@ -68,3 +68,16 @@ export function resolveSwipeDirection(
 export function swipeDragOffset(dx: number): number {
   return -dx;
 }
+
+/**
+ * 判断当前指针是否允许触发滑动翻页：
+ * Web / 桌面端只允许触摸指针（触摸屏），鼠标与触控笔拖动一律不翻页，
+ * 避免与图标长按拖拽争抢手势；原生端始终由触摸驱动，不做限制。
+ */
+export function canStartPageSwipe(
+  pointerType: string | null | undefined,
+  platform: string,
+): boolean {
+  if (platform !== "web") return true;
+  return pointerType === "touch";
+}

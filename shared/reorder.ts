@@ -3,8 +3,14 @@
  * 以及边缘自动翻页判定。不依赖 React Native，便于单元测试。
  */
 
-/** 开始拖拽所需的最小指针位移（px），避免点击时的轻微抖动触发拖拽 */
-export const DRAG_START_DISTANCE = 5;
+/** 长按进入拖拽模式的时长（ms），代码常量，可按手感调整 */
+export const DRAG_LONG_PRESS_MS = 300;
+/**
+ * 长按候选期间允许的位移容差（px）：超过容差视为滑动而非长按。
+ * 不大于翻页手势的起始死区（SWIPE_START_SLOP = 8），
+ * 保证触屏上想翻页的滑动能先被网格翻页手势接管。
+ */
+export const DRAG_PRESS_MOVE_TOLERANCE = 8;
 /** 指针进入网格左右边缘多宽的区域后开始计时自动翻页（px） */
 export const DRAG_EDGE_MARGIN = 56;
 /** 指针在边缘停留多久后自动翻页（ms） */

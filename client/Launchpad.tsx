@@ -23,7 +23,8 @@ import { orderSettings, orderSettingsRpc } from "../shared/settings";
 import type { OrderSettings } from "../shared/settings";
 import {
   DRAG_EDGE_FLIP_DELAY_MS,
-  DRAG_START_DISTANCE,
+  DRAG_LONG_PRESS_MS,
+  DRAG_PRESS_MOVE_TOLERANCE,
   mergeProjectOrder,
   moveItem,
   resolveEdgeFlip,
@@ -50,7 +51,12 @@ import type { LayoutTier } from "../shared/grid";
 import { projectIconRadius } from "../shared/icon";
 import type { WheelPagerCallbacks } from "../shared/wheel-pager";
 import { computeDragTranslateX, computeOverlayShift } from "../shared/slide";
-import { resolveSwipeAxis, resolveSwipeDirection, swipeDragOffset } from "../shared/swipe";
+import {
+  canStartPageSwipe,
+  resolveSwipeAxis,
+  resolveSwipeDirection,
+  swipeDragOffset,
+} from "../shared/swipe";
 import type { SwipeAxis } from "../shared/swipe";
 import { moveGridIndex } from "../shared/navigation";
 import type { GridDirection } from "../shared/navigation";
@@ -85,6 +91,9 @@ const LINE_MOVE_MS = 140;
 const LINE_HIDE_MS = 90;
 /** 松手后其他图标顺移到新槽位的动画时长（ms） */
 const CELL_SHIFT_MS = 180;
+/** 拖拽模式下其他图标左右摇摆的角度（度）与半周期时长（ms） */
+const SHAKE_ANGLE_DEG = 1.4;
+const SHAKE_SWING_MS = 110;
 /** 悬停完整标题胶囊的水平内边距与边框宽度（px） */
 const OVERLAY_PILL_PADDING_H = 8;
 const OVERLAY_PILL_BORDER = 1;
@@ -426,6 +435,9 @@ function ProjectCell({
   landingHidden,
   animateLayout,
   dragDisabled,
+  shaking,
+  shakeDirection,
+  shakeValue,
   onSelect,
   onOpen,
   onHover,
@@ -433,7 +445,6 @@ function ProjectCell({
   onDragMove,
   onDragEnd,
   onDragCancel,
-  onDragArmChange,
 }: {
   projectRef: ProjectRef;
   /** 当前项目在扁平显示顺序中的下标 */
@@ -463,6 +474,12 @@ function ProjectCell({
   animateLayout: boolean;
   /** 搜索态等场景禁用拖拽 */
   dragDisabled: boolean;
+  /** 是否参与拖拽模式的左右摇摆（仅 Web 启用，当前被拖拽的源格子不摇） */
+  shaking: boolean;
+  /** 摇摆方向：相邻格子取反，形成交错感 */
+  shakeDirection: 1 | -1;
+  /** 共享的摇摆进度动画值（-1 ~ 1） */
+  shakeValue: Animated.Value;
   onSelect: () => void;
   onOpen: (projectRef: ProjectRef) => void;
   onHover: (project: HoveredProject | null) => void;
@@ -470,7 +487,6 @@ function ProjectCell({
   onDragMove: (clientX: number, clientY: number) => void;
   onDragEnd: (clientX: number, clientY: number) => void;
   onDragCancel: () => void;
-  onDragArmChange: (armed: boolean) => void;
 }) {
   const { t } = useTranslation(translations);
   const project = useProject(projectRef);
@@ -545,21 +561,45 @@ function ProjectCell({
     };
   }, []);
 
-  // 拖拽手势状态：armed 表示已满足触发条件（鼠标按下 / 触摸长按），started 表示已真正开始拖动
-  const dragArmedRef = useRef(false);
-  const dragStartedRef = useRef(false);
-  const longPressedRef = useRef(false);
-  // 只要这次按压进入过拖拽（哪怕拖回原位松手），松手后触发的点击一律不再打开项目
+  // 长按进入拖拽模式：按下后启动计时，到点且位移未超容差才进入拖拽
+  const dragModeRef = useRef(false);
+  const pressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerMovedRef = useRef(false);
+  const pointerRef = useRef({ x: 0, y: 0 });
+  // 按下到松手期间（含长按、拖拽、滑动让位）屏蔽点击，避免松手误开项目
   const suppressPressRef = useRef(false);
   const suppressPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragDisabledRef = useRef(dragDisabled);
+  dragDisabledRef.current = dragDisabled;
+  const openRef = useRef<() => void>(() => {});
+  openRef.current = () => onOpen(projectRef);
+
+  const clearPressTimer = () => {
+    if (pressTimerRef.current !== null) {
+      clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
+    }
+  };
+  // 松手后紧接着到来的 click 仍要拦截；留到下一个事件循环再解除，避免挡住后续键盘激活
+  const releasePressSuppressionSoon = () => {
+    if (suppressPressTimerRef.current !== null) {
+      clearTimeout(suppressPressTimerRef.current);
+    }
+    suppressPressTimerRef.current = setTimeout(() => {
+      suppressPressRef.current = false;
+      suppressPressTimerRef.current = null;
+    }, 0);
+  };
   useEffect(() => {
     return () => {
+      clearPressTimer();
       if (suppressPressTimerRef.current !== null) {
         clearTimeout(suppressPressTimerRef.current);
         suppressPressTimerRef.current = null;
       }
     };
   }, []);
+
   const indexRef = useRef(index);
   indexRef.current = index;
   const dragCallbacksRef = useRef({
@@ -567,78 +607,101 @@ function ProjectCell({
     onDragMove,
     onDragEnd,
     onDragCancel,
-    onDragArmChange,
   });
   dragCallbacksRef.current = {
     onDragStart,
     onDragMove,
     onDragEnd,
     onDragCancel,
-    onDragArmChange,
   };
 
-  const setArmed = (armed: boolean) => {
-    dragArmedRef.current = armed;
-    dragCallbacksRef.current.onDragArmChange(armed);
-  };
-
-  // 在格子外层接管移动事件：按下/长按前不抢手势，普通滑动仍交给网格翻页
+  // 格子外层统一接管指针：按下启动长按计时，到点进入拖拽模式；
+  // 未进入拖拽时允许网格翻页手势抢占（触屏滑动），鼠标移动不会翻页
   const dragPanResponder = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
-        onStartShouldSetPanResponderCapture: () => false,
-        onMoveShouldSetPanResponder: (_event, gesture) =>
-          dragArmedRef.current &&
-          (dragStartedRef.current ||
-            Math.hypot(gesture.dx, gesture.dy) >= DRAG_START_DISTANCE),
-        onMoveShouldSetPanResponderCapture: (_event, gesture) =>
-          dragArmedRef.current &&
-          (dragStartedRef.current ||
-            Math.hypot(gesture.dx, gesture.dy) >= DRAG_START_DISTANCE),
+        // 捕获阶段接管主键 / 触摸（右键留给上下文菜单），由本格统一处理点击、长按与拖动
+        onStartShouldSetPanResponderCapture: () => {
+          if (
+            Platform.OS === "web" &&
+            getLastPointerType() !== "touch" &&
+            !isPrimaryPointerButton()
+          ) {
+            return false;
+          }
+          return true;
+        },
         onPanResponderGrant: (_event, gesture) => {
-          dragStartedRef.current = true;
           suppressPressRef.current = true;
           if (suppressPressTimerRef.current !== null) {
             clearTimeout(suppressPressTimerRef.current);
             suppressPressTimerRef.current = null;
           }
-          dragCallbacksRef.current.onDragStart(indexRef.current, gesture.moveX, gesture.moveY);
+          pointerMovedRef.current = false;
+          dragModeRef.current = false;
+          pointerRef.current = { x: gesture.x0, y: gesture.y0 };
+          clearPressTimer();
+          if (dragDisabledRef.current) return;
+          pressTimerRef.current = setTimeout(() => {
+            pressTimerRef.current = null;
+            if (dragDisabledRef.current || pointerMovedRef.current) return;
+            dragModeRef.current = true;
+            dragCallbacksRef.current.onDragStart(
+              indexRef.current,
+              pointerRef.current.x,
+              pointerRef.current.y,
+            );
+          }, DRAG_LONG_PRESS_MS);
         },
         onPanResponderMove: (_event, gesture) => {
-          if (!dragStartedRef.current) return;
-          dragCallbacksRef.current.onDragMove(gesture.moveX, gesture.moveY);
+          pointerRef.current = { x: gesture.moveX, y: gesture.moveY };
+          if (dragModeRef.current) {
+            dragCallbacksRef.current.onDragMove(gesture.moveX, gesture.moveY);
+            return;
+          }
+          // 长按候选期间位移超过容差：取消长按（触屏让位给网格翻页）
+          if (!pointerMovedRef.current && Math.hypot(gesture.dx, gesture.dy) > DRAG_PRESS_MOVE_TOLERANCE) {
+            pointerMovedRef.current = true;
+            clearPressTimer();
+          }
         },
-        onPanResponderRelease: (_event, gesture) => {
-          if (dragStartedRef.current) {
-            dragCallbacksRef.current.onDragEnd(gesture.moveX, gesture.moveY);
+        onPanResponderRelease: () => {
+          clearPressTimer();
+          const wasDragging = dragModeRef.current;
+          dragModeRef.current = false;
+          if (wasDragging) {
+            dragCallbacksRef.current.onDragEnd(pointerRef.current.x, pointerRef.current.y);
+          } else if (!pointerMovedRef.current) {
+            // 未进入拖拽且几乎没移动：普通点击，打开项目
+            openRef.current();
           }
-          dragStartedRef.current = false;
-          longPressedRef.current = false;
-          setArmed(false);
-          // 拖拽结束后紧接着到来的 click 仍要拦截；留到下一个事件循环再解除，避免挡住后续键盘激活
-          if (suppressPressRef.current) {
-            if (suppressPressTimerRef.current !== null) {
-              clearTimeout(suppressPressTimerRef.current);
-            }
-            suppressPressTimerRef.current = setTimeout(() => {
-              suppressPressRef.current = false;
-              suppressPressTimerRef.current = null;
-            }, 0);
-          }
+          releasePressSuppressionSoon();
         },
         onPanResponderTerminate: () => {
-          if (dragStartedRef.current) {
+          clearPressTimer();
+          if (dragModeRef.current) {
+            dragModeRef.current = false;
             dragCallbacksRef.current.onDragCancel();
           }
-          dragStartedRef.current = false;
-          longPressedRef.current = false;
-          setArmed(false);
-          suppressPressRef.current = false;
+          releasePressSuppressionSoon();
         },
-        onPanResponderTerminationRequest: () => false,
+        // 未进入拖拽模式时允许网格翻页手势抢占；进入拖拽后独占总手势
+        onPanResponderTerminationRequest: () => !dragModeRef.current,
       }),
     [],
+  );
+  // 拖拽模式下摇摆角度：相邻格子方向相反；未处于摇摆状态时不加旋转
+  const shakeRotate = useMemo(
+    () =>
+      shakeValue.interpolate({
+        inputRange: [-1, 1],
+        outputRange: [
+          `${-SHAKE_ANGLE_DEG * shakeDirection}deg`,
+          `${SHAKE_ANGLE_DEG * shakeDirection}deg`,
+        ],
+      }),
+    [shakeValue, shakeDirection],
   );
 
   // 成为选中项时测量标题是否真的被截断（Web 端比较 scrollWidth 与 clientWidth）
@@ -677,37 +740,6 @@ function ProjectCell({
 
   const showFullTitle = selected && overlayShift !== null;
 
-  // 鼠标/触控笔按下主键即可开始拖动；触摸需要长按，避免与单指滑动翻页冲突
-  const isDirectDragPointer = () => {
-    if (Platform.OS !== "web") return false;
-    const pointerType = getLastPointerType();
-    return (
-      (pointerType === "mouse" || pointerType === "pen") && isPrimaryPointerButton()
-    );
-  };
-
-  const handlePressIn = () => {
-    if (dragDisabled) return;
-    longPressedRef.current = false;
-    suppressPressRef.current = false;
-    if (isDirectDragPointer()) setArmed(true);
-  };
-
-  const handleLongPress = () => {
-    if (dragDisabled) return;
-    // 鼠标长按不进入拖拽，只有触摸长按才武装拖拽
-    if (isDirectDragPointer()) return;
-    longPressedRef.current = true;
-    suppressPressRef.current = true;
-    setArmed(true);
-  };
-
-  const handlePressOut = () => {
-    // 真正开始拖动后由 PanResponder 回调清理；普通点击/长按后松手在这里解除
-    if (dragStartedRef.current) return;
-    setArmed(false);
-  };
-
   return (
     <Animated.View
       style={[
@@ -717,7 +749,11 @@ function ProjectCell({
           top: slotY,
           width: cellWidth,
           height: cellHeight,
-          transform: [{ translateX: flipX }, { translateY: flipY }],
+          transform: [
+            { translateX: flipX },
+            { translateY: flipY },
+            ...(shaking ? [{ rotate: shakeRotate }] : []),
+          ],
         },
         showFullTitle && styles.cellWrapperRaised,
       ]}
@@ -727,22 +763,11 @@ function ProjectCell({
         accessibilityRole="button"
         accessibilityLabel={t("project.openLabel", { project: project.displayName })}
         onPress={() => {
-          // 长按或拖动过（包括拖回原位）的这次按压，松手不打开项目
-          if (longPressedRef.current || suppressPressRef.current) {
-            longPressedRef.current = false;
-            suppressPressRef.current = false;
-            if (suppressPressTimerRef.current !== null) {
-              clearTimeout(suppressPressTimerRef.current);
-              suppressPressTimerRef.current = null;
-            }
-            return;
-          }
+          // 指针按压由外层 PanResponder 处理，这里的点击只留给键盘 / 辅助功能激活；
+          // 指针手势期间误触发的 click 直接拦掉
+          if (suppressPressRef.current) return;
           onOpen(projectRef);
         }}
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        onLongPress={handleLongPress}
-        delayLongPress={350}
         onHoverIn={onSelect}
         onFocus={onSelect}
         style={[
@@ -1274,6 +1299,12 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const pendingFocusRef = useRef(false);
   const slideX = useRef(new Animated.Value(0)).current;
   const slideAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  // 拖拽模式下其他图标左右摇摆的共享动画值（-1 ~ 1）
+  const shakeValue = useRef(new Animated.Value(0)).current;
+  const shakeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  // 翻页手势抢占后拦截松手 click，避免误开项目
+  const suppressOpenRef = useRef(false);
+  const suppressOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const searching = query.trim().length > 0;
 
@@ -1386,7 +1417,6 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   displayRefsRef.current = displayRefs;
   const gridWindowRectRef = useRef<ClientRect | null>(null);
   const screenWindowRectRef = useRef<ClientRect | null>(null);
-  const dragArmedRef = useRef(false);
   const dragActiveRef = useRef(false);
   const dragPointerRef = useRef({ x: 0, y: 0 });
   const dragFromIndexRef = useRef(-1);
@@ -1488,10 +1518,59 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     }, DRAG_EDGE_FLIP_DELAY_MS);
   };
 
+  /** 开始其他图标的摇摆（仅 Web 动效启用时） */
+  const startShake = () => {
+    if (!animationsEnabled) return;
+    shakeAnimRef.current?.stop();
+    shakeValue.setValue(0);
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(shakeValue, {
+          toValue: 1,
+          duration: SHAKE_SWING_MS,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: false,
+        }),
+        Animated.timing(shakeValue, {
+          toValue: -1,
+          duration: SHAKE_SWING_MS * 2,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: false,
+        }),
+        Animated.timing(shakeValue, {
+          toValue: 0,
+          duration: SHAKE_SWING_MS,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: false,
+        }),
+      ]),
+    );
+    shakeAnimRef.current = anim;
+    anim.start();
+  };
+
+  /** 停止摇摆并回正 */
+  const stopShake = () => {
+    shakeAnimRef.current?.stop();
+    shakeAnimRef.current = null;
+    shakeValue.setValue(0);
+  };
+
+  /** 松手后留到下一个事件循环再解除点击拦截，避免挡住后续键盘激活 */
+  const releaseOpenSuppressionSoon = () => {
+    if (suppressOpenTimerRef.current !== null) {
+      clearTimeout(suppressOpenTimerRef.current);
+    }
+    suppressOpenTimerRef.current = setTimeout(() => {
+      suppressOpenRef.current = false;
+      suppressOpenTimerRef.current = null;
+    }, 0);
+  };
+
   /** 结束拖拽状态并清理计时器（不保存顺序） */
   const cleanupDrag = () => {
     dragActiveRef.current = false;
-    dragArmedRef.current = false;
+    stopShake();
     clearEdgeTimer();
     dragLastFlipRef.current = 0;
     dragFromIndexRef.current = -1;
@@ -1546,6 +1625,8 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
       localX: screenRect ? clientX - screenRect.left : 0,
       localY: screenRect ? clientY - screenRect.top : 0,
     });
+    // 长按进入拖拽模式后其余图标立刻开始摇摆，给出明确的编辑态反馈
+    startShake();
     updateEdgeFlip(clientX, clientY);
   };
 
@@ -1613,20 +1694,9 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   };
 
   const cancelDrag = () => {
-    if (dragActiveRef.current) {
-      cleanupDrag();
-    } else {
-      dragArmedRef.current = false;
-    }
+    if (dragActiveRef.current) cleanupDrag();
   };
   cancelDragRef.current = cancelDrag;
-
-  /** 项目格子按下/长按变化时同步待拖拽标记，拖拽期间禁止触摸滑动翻页 */
-  const handleDragArmChange = (armed: boolean) => {
-    // 已开始拖动后忽略 Pressable 失去按压带来的解除
-    if (!armed && dragActiveRef.current) return;
-    dragArmedRef.current = armed;
-  };
 
   /** 把页面条滑到 target 像素位置（target 为负的页码偏移） */
   const runSlide = (target: number, duration: number) => {
@@ -1647,14 +1717,16 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   // 触摸滑动翻页（移动端原生触摸，Web 触摸屏同样生效）：
   // - 横向拖动：页面条跟手位移，松手按位移或轻扫速度提交翻页，否则回弹（边界有橡皮筋）；
   // - 竖向滑动：松手按位移或轻扫速度直接翻页（与桌面滚轮方向一致，上滑下一页）。
-  // 仅移动超过死区且判定出主导轴后才抢占 responder，普通点击项目卡片不受影响。
+  // 仅移动超过死区且判定出主导轴后才抢占 responder，普通点击项目卡片不受影响；
+  // Web / 桌面端只响应触摸指针，鼠标与触控笔拖动不翻页（PC 翻页走滚轮 / 触控板 / 按钮 / 键盘）。
   const touchPanResponder = useMemo(() => {
     const shouldClaim = (
       _event: unknown,
       gesture: { dx: number; dy: number },
     ): boolean => {
-      // 项目图标待拖拽或正在拖拽时，把移动事件让给格子的拖拽手势
-      if (dragArmedRef.current || dragActiveRef.current) return false;
+      if (!canStartPageSwipe(getLastPointerType(), Platform.OS)) return false;
+      // 已进入图标拖拽模式时，把移动事件留给格子的拖拽手势
+      if (dragActiveRef.current) return false;
       if (pageCountRef.current <= 1) return false;
       const axis = resolveSwipeAxis(gesture.dx, gesture.dy);
       if (!axis) return false;
@@ -1668,6 +1740,9 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
       onMoveShouldSetPanResponder: shouldClaim,
       onMoveShouldSetPanResponderCapture: shouldClaim,
       onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        suppressOpenRef.current = true;
+      },
       onPanResponderMove: (_event, gesture) => {
         if (swipeAxisRef.current !== "horizontal") return;
         const width = widthRef.current;
@@ -1690,6 +1765,8 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
         const start = swipeStartRef.current;
         swipeAxisRef.current = null;
         swipeStartRef.current = { dx: 0, dy: 0 };
+        // 滑动松手后吞掉紧随其后的 click，避免误打开项目
+        releaseOpenSuppressionSoon();
         if (!axis) return;
         const direction = resolveSwipeDirection(
           axis,
@@ -1717,6 +1794,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
         const axis = swipeAxisRef.current;
         swipeAxisRef.current = null;
         swipeStartRef.current = { dx: 0, dy: 0 };
+        releaseOpenSuppressionSoon();
         if (axis !== "horizontal") return;
         const width = widthRef.current;
         if (width > 0) runSlideRef.current(-currentPageRef.current * width, SNAP_BACK_MS);
@@ -1742,18 +1820,23 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     }
   }, [currentPage, gridWidth, slideX]);
 
-  // 卸载时停止未完成的滑动动画与拖拽边缘计时器
+  // 卸载时停止未完成的滑动 / 摇摆动画与拖拽边缘计时器
   useEffect(() => {
     return () => {
       slideAnimRef.current?.stop();
+      shakeAnimRef.current?.stop();
       if (dragEdgeTimerRef.current !== null) {
         clearTimeout(dragEdgeTimerRef.current);
         dragEdgeTimerRef.current = null;
       }
+      if (suppressOpenTimerRef.current !== null) {
+        clearTimeout(suppressOpenTimerRef.current);
+        suppressOpenTimerRef.current = null;
+      }
     };
   }, []);
 
-  // 监听指针类型（Web 端区分鼠标直接拖动与触摸长按拖动）
+  // 监听指针类型（Web 端区分触摸翻页与鼠标 / 触控笔操作）
   useEffect(() => {
     return attachPointerTypeTracker();
   }, []);
@@ -1831,7 +1914,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   // 焦点不在搜索框时直接敲字：自动填进搜索框并聚焦
   useEffect(() => {
     return attachTypeToSearch({
-      isActive: () => scopeActiveRef.current && !dragActiveRef.current && !dragArmedRef.current,
+      isActive: () => scopeActiveRef.current && !dragActiveRef.current,
       onSeed: (text) => {
         pendingFocusRef.current = true;
         setQuery((prev) => prev + text);
@@ -1846,7 +1929,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   useActionHandler(
     "page.prev",
     () => {
-      if (dragActiveRef.current || dragArmedRef.current) return;
+      if (dragActiveRef.current) return;
       changePage(currentPage - 1);
     },
     {
@@ -1857,7 +1940,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   useActionHandler(
     "page.next",
     () => {
-      if (dragActiveRef.current || dragArmedRef.current) return;
+      if (dragActiveRef.current) return;
       changePage(currentPage + 1);
     },
     {
@@ -1873,17 +1956,17 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   });
   wheelCallbacksRef.current = {
     canPage: (direction) => {
-      if (dragActiveRef.current || dragArmedRef.current) return false;
+      if (dragActiveRef.current) return false;
       const target = currentPage + direction;
       return target >= 0 && target < pageCount;
     },
     onPage: (direction) => {
-      if (dragActiveRef.current || dragArmedRef.current) return;
+      if (dragActiveRef.current) return;
       // 竖向滚轮：离散翻页，页码变化后由同步 effect 播放滑动动画
       changePage(currentPage + direction);
     },
     onDrag: (offset) => {
-      if (dragActiveRef.current || dragArmedRef.current) return;
+      if (dragActiveRef.current) return;
       // 横向触控板：页面条实时跟随手指位移（正 offset = 朝下一页，页面向左移动）
       setContextMenu(null);
       const width = widthRef.current;
@@ -1895,7 +1978,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
       );
     },
     onDragEnd: (direction, _offset) => {
-      if (dragActiveRef.current || dragArmedRef.current) return;
+      if (dragActiveRef.current) return;
       const width = widthRef.current;
       if (width <= 0) return;
       if (direction === 0) {
@@ -1934,6 +2017,12 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     paseo.projects.ref(projectRef).open();
   };
 
+  /** 图标格子点击打开：翻页手势刚结束时吞掉误触发的 click */
+  const handleOpenFromCell = (projectRef: ProjectRef) => {
+    if (suppressOpenRef.current) return;
+    openProject(projectRef);
+  };
+
   /** 执行项目右键菜单动作，失败时用 toast 提示 */
   const handleProjectMenuAction = (action: ProjectMenuAction, rootPath: string) => {
     setContextMenu(null);
@@ -1956,7 +2045,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   useEffect(() => {
     return attachProjectContextMenu(gridRef.current, {
       onContextMenu: ({ x, y }) => {
-        if (dragActiveRef.current || dragArmedRef.current) return false;
+        if (dragActiveRef.current) return false;
         const projectRef = selectedRefRef.current;
         if (!projectRef) return false;
         const actions = resolveProjectMenuActions({
@@ -2006,7 +2095,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   });
   navigationCallbacksRef.current = {
     onMove: (direction) => {
-      if (dragActiveRef.current || dragArmedRef.current) return;
+      if (dragActiveRef.current) return;
       const count = displayRefs.length;
       if (count === 0) return;
       const currentIndex = selectedKey ? visibleKeys.indexOf(selectedKey) : -1;
@@ -2025,7 +2114,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
       }
     },
     onConfirm: () => {
-      if (dragActiveRef.current || dragArmedRef.current) return false;
+      if (dragActiveRef.current) return false;
       if (!selectedRef) return false;
       openProject(selectedRef);
       return true;
@@ -2166,19 +2255,26 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
                   animateLayout={animationsEnabled}
                   dragDisabled={searching || displayRefs.length <= 1}
                   onSelect={() => {
-                    if (dragActiveRef.current || dragArmedRef.current) return;
+                    if (dragActiveRef.current) return;
                     setSelectedKey(key);
                   }}
-                  onOpen={openProject}
+                  onOpen={handleOpenFromCell}
                   onHover={(project) => {
-                    if (dragActiveRef.current || dragArmedRef.current) return;
+                    if (dragActiveRef.current) return;
                     setHovered(project);
                   }}
                   onDragStart={handleDragStart}
                   onDragMove={handleDragMove}
                   onDragEnd={handleDragEnd}
                   onDragCancel={cancelDrag}
-                  onDragArmChange={handleDragArmChange}
+                  shaking={
+                    animationsEnabled &&
+                    dragState !== null &&
+                    pageIndex === currentPage &&
+                    dragState.fromIndex !== flatIndex
+                  }
+                  shakeDirection={flatIndex % 2 === 0 ? 1 : -1}
+                  shakeValue={shakeValue}
                 />
               );
             })}
