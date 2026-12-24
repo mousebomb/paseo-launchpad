@@ -166,6 +166,11 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
     cellWrapper: {
       position: "absolute" as const,
     },
+    // 完整标题浮层可能伸出本格覆盖相邻格子：必须抬升整个绝对定位外层，
+    // 否则后面的格子会因为 DOM/绘制顺序盖住浮层（格子带 transform 会各自形成层叠上下文）
+    cellWrapperRaised: {
+      zIndex: 25,
+    },
     cell: {
       flex: 1,
       minWidth: 0,
@@ -714,6 +719,7 @@ function ProjectCell({
           height: cellHeight,
           transform: [{ translateX: flipX }, { translateY: flipY }],
         },
+        showFullTitle && styles.cellWrapperRaised,
       ]}
       {...dragPanResponder.panHandlers}
     >
