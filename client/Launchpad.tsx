@@ -450,6 +450,9 @@ function ProjectCell({
   const dragArmedRef = useRef(false);
   const dragStartedRef = useRef(false);
   const longPressedRef = useRef(false);
+  // 只要这次按压进入过拖拽（哪怕拖回原位松手），松手后触发的点击一律不再打开项目
+  const suppressPressRef = useRef(false);
+  const suppressPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const indexRef = useRef(index);
   indexRef.current = index;
   const dragCallbacksRef = useRef({
@@ -488,6 +491,11 @@ function ProjectCell({
             Math.hypot(gesture.dx, gesture.dy) >= DRAG_START_DISTANCE),
         onPanResponderGrant: (_event, gesture) => {
           dragStartedRef.current = true;
+          suppressPressRef.current = true;
+          if (suppressPressTimerRef.current !== null) {
+            clearTimeout(suppressPressTimerRef.current);
+            suppressPressTimerRef.current = null;
+          }
           dragCallbacksRef.current.onDragStart(indexRef.current, gesture.moveX, gesture.moveY);
         },
         onPanResponderMove: (_event, gesture) => {
@@ -501,6 +509,16 @@ function ProjectCell({
           dragStartedRef.current = false;
           longPressedRef.current = false;
           setArmed(false);
+          // 拖拽结束后紧接着到来的 click 仍要拦截；留到下一个事件循环再解除，避免挡住后续键盘激活
+          if (suppressPressRef.current) {
+            if (suppressPressTimerRef.current !== null) {
+              clearTimeout(suppressPressTimerRef.current);
+            }
+            suppressPressTimerRef.current = setTimeout(() => {
+              suppressPressRef.current = false;
+              suppressPressTimerRef.current = null;
+            }, 0);
+          }
         },
         onPanResponderTerminate: () => {
           if (dragStartedRef.current) {
@@ -509,6 +527,7 @@ function ProjectCell({
           dragStartedRef.current = false;
           longPressedRef.current = false;
           setArmed(false);
+          suppressPressRef.current = false;
         },
         onPanResponderTerminationRequest: () => false,
       }),
@@ -563,6 +582,7 @@ function ProjectCell({
   const handlePressIn = () => {
     if (dragDisabled) return;
     longPressedRef.current = false;
+    suppressPressRef.current = false;
     if (isDirectDragPointer()) setArmed(true);
   };
 
@@ -571,6 +591,7 @@ function ProjectCell({
     // 鼠标长按不进入拖拽，只有触摸长按才武装拖拽
     if (isDirectDragPointer()) return;
     longPressedRef.current = true;
+    suppressPressRef.current = true;
     setArmed(true);
   };
 
@@ -586,8 +607,16 @@ function ProjectCell({
         accessibilityRole="button"
         accessibilityLabel={t("project.openLabel", { project: project.displayName })}
         onPress={() => {
-          // 长按进入拖拽松手后不打开项目
-          if (longPressedRef.current) return;
+          // 长按或拖动过（包括拖回原位）的这次按压，松手不打开项目
+          if (longPressedRef.current || suppressPressRef.current) {
+            longPressedRef.current = false;
+            suppressPressRef.current = false;
+            if (suppressPressTimerRef.current !== null) {
+              clearTimeout(suppressPressTimerRef.current);
+              suppressPressTimerRef.current = null;
+            }
+            return;
+          }
           onOpen(projectRef);
         }}
         onPressIn={handlePressIn}
