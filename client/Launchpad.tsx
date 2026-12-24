@@ -573,8 +573,8 @@ function ProjectCell({
     };
   }, []);
 
-  // 拖拽模式入口按指针类型分流：
-  // - 鼠标 / 触控笔：按下后移动超过 DRAG_START_DISTANCE 立即进入拖拽；
+  // 拖拽模式入口：
+  // - 鼠标 / 触控笔：按下后移动超过 DRAG_START_DISTANCE 立即进入拖拽，或长按 DRAG_LONG_PRESS_MS 进入；
   // - 触屏：长按 DRAG_LONG_PRESS_MS 且位移未超容差进入拖拽，提前滑动让位给翻页。
   const dragModeRef = useRef(false);
   const pointerIsTouchRef = useRef(true);
@@ -659,8 +659,9 @@ function ProjectCell({
           const isTouch = Platform.OS !== "web" || getLastPointerType() === "touch";
           pointerIsTouchRef.current = isTouch;
           clearPressTimer();
-          // 只有触屏走长按计时；鼠标 / 触控笔在移动超过起拖距离时直接进入拖拽
-          if (!isTouch || dragDisabledRef.current) return;
+          // 鼠标 / 触控笔与触屏都启动长按计时：到点未移动即可进入拖拽；
+          // 鼠标提前移动超过起拖距离会直接起拖并清掉计时
+          if (dragDisabledRef.current) return;
           pressTimerRef.current = setTimeout(() => {
             pressTimerRef.current = null;
             if (dragDisabledRef.current || pointerMovedRef.current) return;
@@ -690,6 +691,7 @@ function ProjectCell({
           // 鼠标 / 触控笔：移动超过起拖距离立即进入拖拽模式
           if (!pointerMovedRef.current && distance > DRAG_START_DISTANCE) {
             pointerMovedRef.current = true;
+            clearPressTimer();
             if (dragDisabledRef.current) return;
             dragModeRef.current = true;
             dragCallbacksRef.current.onDragStart(
