@@ -37,7 +37,10 @@ export const translations = defineTranslations({
         noMatchesHint: "Try another keyword, or clear the search to see all projects.",
       },
       footer: {
-        hint: "Click or press Enter: new workspace · Arrows: select · Scroll / PageUp PageDown: turn pages",
+        hint: "Click or press Enter: new workspace · Drag (or long-press on touch) to reorder · Arrows: select · Scroll / PageUp PageDown: turn pages",
+      },
+      order: {
+        saveFailed: "Couldn't save the new order. Please try again.",
       },
       pager: {
         previous: "Previous page",
@@ -82,7 +85,10 @@ export const translations = defineTranslations({
         noMatchesHint: "换个关键词，或清除搜索回到全部项目。",
       },
       footer: {
-        hint: "点击或回车进入新建工作区 · 方向键选中 · 滚轮 / 触控板 / PageUp PageDown 翻页",
+        hint: "点击或回车进入新建工作区 · 拖动（或长按）图标调整顺序 · 方向键选中 · 滚轮 / 触控板 / PageUp PageDown 翻页",
+      },
+      order: {
+        saveFailed: "顺序保存失败，请重试",
       },
       pager: {
         previous: "上一页",

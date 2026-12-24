@@ -54,6 +54,75 @@ export function getTextContentWidth(target: unknown): number {
   return typeof element.scrollWidth === "number" ? element.scrollWidth : 0;
 }
 
+/** 读取元素在窗口中的矩形；Web 端同步读取，原生端通过 measureInWindow 异步读取 */
+export function measureWindowRect(target: unknown): Promise<ClientRect | null> {
+  if (!target) return Promise.resolve(null);
+  if (Platform.OS === "web") return Promise.resolve(getClientRect(target));
+  const view = target as {
+    measureInWindow?: (
+      callback: (x: number, y: number, width: number, height: number) => void,
+    ) => void;
+  };
+  if (typeof view.measureInWindow !== "function") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    view.measureInWindow?.((left, top, width, height) => {
+      resolve({ left, top, width, height });
+    });
+  });
+}
+
+// 指针拖拽需要区分鼠标（按下移动即拖拽）与触摸（长按后才拖拽）
+interface PointerLikeEvent {
+  pointerType?: string;
+  button?: number;
+}
+
+interface PointerDocument {
+  addEventListener(
+    type: "pointerdown",
+    listener: (event: PointerLikeEvent) => void,
+    capture?: boolean,
+  ): void;
+  removeEventListener(
+    type: "pointerdown",
+    listener: (event: PointerLikeEvent) => void,
+    capture?: boolean,
+  ): void;
+}
+
+/** 最近一次按下指针的类型；Web 端默认按鼠标处理，原生端始终由调用方按触摸处理 */
+let lastPointerType = "mouse";
+/** 最近一次按下的鼠标按键（0 为主键） */
+let lastPointerButton = 0;
+
+/**
+ * 监听 document 捕获阶段的 pointerdown，记录指针类型与按键，
+ * 供项目格子的 onPressIn 判断该立即允许拖拽还是等待长按。原生端返回空清理函数。
+ */
+export function attachPointerTypeTracker(): () => void {
+  if (Platform.OS !== "web") return () => {};
+  const document = (globalThis as { document?: PointerDocument }).document;
+  if (!document || typeof document.addEventListener !== "function") return () => {};
+  const onPointerDown = (event: PointerLikeEvent) => {
+    lastPointerType = event.pointerType || "mouse";
+    lastPointerButton = typeof event.button === "number" ? event.button : 0;
+  };
+  document.addEventListener("pointerdown", onPointerDown, true);
+  return () => {
+    document.removeEventListener("pointerdown", onPointerDown, true);
+  };
+}
+
+/** 读取最近一次按下指针的类型（mouse / touch / pen） */
+export function getLastPointerType(): string {
+  return lastPointerType;
+}
+
+/** 最近一次按下是否为主键（右键/中键不触发拖拽） */
+export function isPrimaryPointerButton(): boolean {
+  return lastPointerButton === 0;
+}
+
 /**
  * 给网格区域挂上滚轮 / 触控板翻页手势（节奏逻辑见 shared/wheel-pager.ts）：
  * - 鼠标滚轮：向下滚 → 下一页，向上滚 → 上一页
@@ -170,6 +239,40 @@ export function attachProjectContextMenu(
   element.addEventListener("contextmenu", onContextMenu);
   return () => {
     element.removeEventListener?.("contextmenu", onContextMenu);
+  };
+}
+
+// 阻止项目图标触发浏览器原生拖拽（否则鼠标拖动会被原生 dragstart 打断）
+interface DragStartEventLike {
+  target: unknown;
+  preventDefault(): void;
+}
+
+interface DragStartTargetElement {
+  addEventListener(type: "dragstart", listener: (event: DragStartEventLike) => void): void;
+  removeEventListener(type: "dragstart", listener: (event: DragStartEventLike) => void): void;
+}
+
+/**
+ * 在网格区域拦截浏览器原生 dragstart，让鼠标拖动交给 PanResponder 处理。
+ * 只拦截落在项目格子上的原生拖拽；原生端返回空清理函数。
+ */
+export function attachNativeDragBlocker(target: unknown): () => void {
+  if (Platform.OS !== "web" || !target) return () => {};
+  const element = target as Partial<DragStartTargetElement>;
+  if (
+    typeof element.addEventListener !== "function" ||
+    typeof element.removeEventListener !== "function"
+  ) {
+    return () => {};
+  }
+  const onDragStart = (event: DragStartEventLike) => {
+    if (!closestInteractive(event.target)) return;
+    event.preventDefault();
+  };
+  element.addEventListener("dragstart", onDragStart);
+  return () => {
+    element.removeEventListener?.("dragstart", onDragStart);
   };
 }
 
