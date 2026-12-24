@@ -167,7 +167,7 @@
   .sb-bottomicons .right { margin-left: auto; display: flex; gap: 13px; }
 
   /* ---------------- 主区域（严格按 Launchpad.tsx 样式复刻） ---------------- */
-  .main { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; background: var(--surface0); }
+  .main { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; background: var(--surface0); }
   .topbar {
     flex: none; height: 36px; border-bottom: 1px solid var(--border);
     display: flex; align-items: center; padding: 0 16px 0 14px;
@@ -249,6 +249,28 @@
   .dot { width: 8px; height: 8px; border-radius: 4px; background: var(--border); }
   .dot.active { background: var(--accent); }
   .page-label { min-width: 84px; text-align: center; font-size: 13px; color: var(--muted); }
+
+  /* 右键上下文菜单：按 Launchpad.tsx 的 menu / menuItem 样式复刻（宽 220px，行高 36px） */
+  .context-menu {
+    position: absolute;
+    width: 220px;
+    padding: 4px 0;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface1);
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.22);
+    z-index: 100;
+  }
+  .context-menu .menu-item {
+    height: 36px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--fg);
+  }
 
   /* ---------------- 图标样式 ---------------- */
   .i-letter { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 40px; font-weight: 600; line-height: 1; letter-spacing: -0.5px; padding-bottom: 1px; }
@@ -340,8 +362,9 @@ const I18N = {
     placeholder: '搜索项目名称或路径…',
     count: (n) => `共 ${n} 个项目`,
     found: (n) => `找到 ${n} 个`,
-    hint: '点击或回车进入新建工作区 · 方向键选中 · 滚轮 / 触控板 / PageUp PageDown 翻页',
+    hint: '点击或回车进入新建工作区 · 拖动或长按图标调整顺序 · 方向键选中 · 滚轮 / 触控板 / PageUp PageDown 翻页',
     page: (i, n) => `第 ${i} / ${n} 页`,
+    menu: ['新建工作区', '在文件管理器中打开', '移动到最前', '移动到最末'],
     ws: [
       { title: '整理上架所需脱敏截图', sub: 'launchpad-demo', time: '1m', icon: { bg: '#6f6cb3', ch: 'L' } },
       { title: '查找可罗列全部项目的入口清单', sub: 'notes-vault', time: '2h', icon: { bg: '#1c2b4a', ch: '记' } },
@@ -360,8 +383,9 @@ const I18N = {
     placeholder: 'Search projects by name or path…',
     count: (n) => `${n} projects`,
     found: (n) => `${n} found`,
-    hint: 'Click or press Enter to open a new workspace · Arrows to select · Wheel / trackpad / PageUp PageDown to flip pages',
+    hint: 'Click or press Enter: new workspace · Drag or long-press an icon to reorder · Arrows: select · Scroll / PageUp PageDown: turn pages',
     page: (i, n) => `Page ${i} / ${n}`,
+    menu: ['New workspace', 'Open in file manager', 'Move to front', 'Move to end'],
     ws: [
       { title: 'Prepare launch screenshots', sub: 'launchpad-demo', time: '1m', icon: { bg: '#6f6cb3', ch: 'L' } },
       { title: 'List all project entry points', sub: 'notes-vault', time: '2h', icon: { bg: '#1c2b4a', ch: 'N' } },
@@ -395,6 +419,9 @@ const ICONS = {
   calclock: S('<rect x="4" y="5" width="13" height="13" rx="2.5"/><circle cx="17" cy="17" r="4.2" fill="#ece4d0"/><path d="M17 14.8V17l1.7 1"/>', 1.6, 18),
   archive: S('<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/>', 1.6, 18),
   close: S('<path d="M6 6l12 12M18 6L6 18"/>', 1.6, 16),
+  folderOpen: S('<path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>', 1.6, 16),
+  arrowUpToLine: S('<path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/>', 1.6, 16),
+  arrowDownToLine: S('<path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/>', 1.6, 16),
 };
 
 function sidebarMini(m) {
@@ -454,6 +481,14 @@ function render(opts) {
 
   const dots = Array.from({ length: pageCount }, (_, i) => `<div class="dot${i + 1 === curPage ? ' active' : ''}"></div>`).join('');
 
+  // 右键菜单场景：模拟在选中的虚构项目图标右下角弹出菜单，位置与参考截图一致
+  const menuIcons = [ICONS.plus, ICONS.folderOpen, ICONS.arrowUpToLine, ICONS.arrowDownToLine];
+  const menuHTML = scene === 'menu'
+    ? `<div class="context-menu" role="menu" style="left: 432px; top: 514px;">${t.menu
+        .map((label, i) => `<div class="menu-item" role="menuitem">${menuIcons[i]}<span>${label}</span></div>`)
+        .join('')}</div>`
+    : '';
+
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   document.getElementById('window').innerHTML = `
     <aside class="sidebar">
@@ -508,6 +543,7 @@ function render(opts) {
           </div>
         </div>
       </div>
+      ${menuHTML}
     </section>`;
 }
 

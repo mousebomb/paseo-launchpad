@@ -3,7 +3,7 @@
   "name": "Launchpad",
   "description": "A macOS Launchpad-style grid of large project icons with fixed pages. Click a project to go straight into the new workspace flow.",
   "icon": "assets/icon.png",
-  "media": ["assets/media/launchpad-en.png"],
+  "media": ["assets/media/launchpad-en.png", "assets/media/launchpad-menu-en.png"],
   "requirements": {
     "paseo": ">=0.22.1"
   },
@@ -11,7 +11,7 @@
     "zh-CN": {
       "name": "启动台 Launchpad",
       "description": "类 macOS Launchpad 的项目大图标网格：固定分页，点击项目直接进入新建工作区流程。",
-      "media": ["assets/media/launchpad-zh-CN.png"]
+      "media": ["assets/media/launchpad-zh-CN.png", "assets/media/launchpad-menu-zh-CN.png"]
     }
   }
 }
