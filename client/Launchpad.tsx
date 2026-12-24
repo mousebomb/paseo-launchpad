@@ -93,7 +93,7 @@ const LINE_HIDE_MS = 90;
 const CELL_SHIFT_MS = 180;
 /** 拖拽模式下其他图标左右摇摆的角度（度）与半周期时长（ms） */
 const SHAKE_ANGLE_DEG = 1.4;
-const SHAKE_SWING_MS = 110;
+const SHAKE_SWING_MS = 55;
 /** 悬停完整标题胶囊的水平内边距与边框宽度（px） */
 const OVERLAY_PILL_PADDING_H = 8;
 const OVERLAY_PILL_BORDER = 1;
@@ -223,12 +223,18 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
       alignItems: "center" as const,
       justifyContent: "center" as const,
     },
-    // 图标裁切容器：与 Paseo 官方一致，圆角取图标边长的 25%
+    // 图标裁切容器：与 Paseo 官方一致，圆角取图标边长的 25%；
+    // Web 端再加一层 clip-path，避免带动画的浮层里 overflow 圆角裁切失效露出方形底
     iconClip: {
       width: tier.iconSize,
       height: tier.iconSize,
       borderRadius: projectIconRadius(tier.iconSize),
       overflow: "hidden" as const,
+      ...(Platform.OS === "web"
+        ? ({
+            clipPath: `inset(0 round ${projectIconRadius(tier.iconSize)}px)`,
+          } as object)
+        : null),
     },
     name: {
       alignSelf: "stretch" as const,
@@ -349,7 +355,12 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
       alignItems: "center" as const,
       gap: 6,
     },
+    // 浮层图标：阴影挂在同尺寸圆角容器上，阴影轮廓跟随图标圆角而不是方形
     dragGhostIcon: {
+      width: tier.iconSize,
+      height: tier.iconSize,
+      borderRadius: projectIconRadius(tier.iconSize),
+      overflow: "hidden" as const,
       shadowColor: "#000000",
       shadowOpacity: 0.3,
       shadowRadius: 14,
