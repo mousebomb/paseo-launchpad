@@ -9,8 +9,8 @@ import {
   resolveProjectMenuActions,
 } from "../shared/context-menu.ts";
 
-test("只有桌面端且项目属于本地主机时才显示右键菜单项", () => {
-  // Electron + 本地主机：打开类两项始终显示
+test("只有桌面端且项目属于本地主机时才显示文件管理器动作，其余项目仍有菜单", () => {
+  // Electron + 本地主机：打开类两项都显示
   assert.deepEqual(
     resolveProjectMenuActions({
       hasDesktopHost: true,
@@ -21,7 +21,7 @@ test("只有桌面端且项目属于本地主机时才显示右键菜单项", ()
     }),
     ["openNewWorkspace", "openInFileManager"],
   );
-  // Web / 移动端没有桌面桥接：不弹菜单
+  // Web / 移动端没有桌面桥接：仍有新建工作区，但不显示文件管理器
   assert.deepEqual(
     resolveProjectMenuActions({
       hasDesktopHost: false,
@@ -30,9 +30,9 @@ test("只有桌面端且项目属于本地主机时才显示右键菜单项", ()
       orderIndex: 1,
       orderCount: 3,
     }),
-    [],
+    ["openNewWorkspace", "moveToFront", "moveToEnd"],
   );
-  // 远端主机的项目不在本地打开
+  // 远端主机项目：不显示文件管理器，但可新建工作区与排序
   assert.deepEqual(
     resolveProjectMenuActions({
       hasDesktopHost: true,
@@ -41,9 +41,9 @@ test("只有桌面端且项目属于本地主机时才显示右键菜单项", ()
       orderIndex: 1,
       orderCount: 3,
     }),
-    [],
+    ["openNewWorkspace", "moveToFront", "moveToEnd"],
   );
-  // 本地 daemon 信息还没读到：先不弹
+  // 本地 daemon 信息还没读到：先隐藏文件管理器，其余动作保留
   assert.deepEqual(
     resolveProjectMenuActions({
       hasDesktopHost: true,
@@ -52,7 +52,7 @@ test("只有桌面端且项目属于本地主机时才显示右键菜单项", ()
       orderIndex: 1,
       orderCount: 3,
     }),
-    [],
+    ["openNewWorkspace", "moveToFront", "moveToEnd"],
   );
 });
 

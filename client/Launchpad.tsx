@@ -2136,7 +2136,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     });
   };
 
-  // 右键项目图标：仅桌面端且项目属于本地主机时弹出菜单，否则不接管默认右键
+  // 右键项目图标：任何项目都弹出菜单，仅文件管理器动作按桌面端本地主机条件隐藏
   useEffect(() => {
     return attachProjectContextMenu(gridRef.current, {
       onContextMenu: ({ x, y, projectKey: cellKey }) => {
