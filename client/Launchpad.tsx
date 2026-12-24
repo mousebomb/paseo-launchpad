@@ -13,7 +13,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { translations } from "./i18n";
 import { Icon, ProjectIcon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { Animated, Easing, PanResponder, Platform, Pressable, Text, View } from "react-native";
 import type { LayoutChangeEvent } from "react-native";
@@ -28,8 +28,10 @@ import {
   moveItem,
   resolveEdgeFlip,
   resolveInsertionIndex,
+  resolveInsertionLine,
   sameOrder,
 } from "../shared/reorder";
+import type { InsertionLinePosition } from "../shared/reorder";
 import {
   getDesktopHost,
   openProjectInFileManager,
@@ -41,7 +43,6 @@ import {
   MOBILE_TIER,
   chunkPages,
   clampPage,
-  layoutPage,
   resolveLayoutTier,
 } from "../shared/grid";
 import { compareProjectsForQuery, scoreProject } from "../shared/fuzzy";
@@ -74,6 +75,16 @@ import type { ClientRect } from "./web";
 const PAGE_SLIDE_MS = 280;
 /** 松手回弹动画时长（ms） */
 const SNAP_BACK_MS = 200;
+/** 拖拽浮层被「拎起」的放大动画时长（ms） */
+const GHOST_LIFT_MS = 130;
+/** 松手后浮层落回目标格的动画时长（ms） */
+const GHOST_LAND_MS = 160;
+/** 插入指示线出现/移动/消失动画时长（ms） */
+const LINE_SHOW_MS = 120;
+const LINE_MOVE_MS = 140;
+const LINE_HIDE_MS = 90;
+/** 松手后其他图标顺移到新槽位的动画时长（ms） */
+const CELL_SHIFT_MS = 180;
 /** 悬停完整标题胶囊的水平内边距与边框宽度（px） */
 const OVERLAY_PILL_PADDING_H = 8;
 const OVERLAY_PILL_BORDER = 1;
@@ -149,24 +160,11 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
       userSelect: "none" as const,
     },
     strip: {
-      flexDirection: "row" as const,
       height: "100%" as const,
     },
-    page: {
-      height: "100%" as const,
-    },
-    row: {
-      flex: 1,
-      flexDirection: "row" as const,
-    },
-    // 项目格子外层：承载拖拽手势，让 Pressable 的点击与 PanResponder 互不覆盖
+    // 项目格子按槽位绝对定位在页面条上，便于顺移动画
     cellWrapper: {
-      flex: 1,
-      minWidth: 0,
-    },
-    // 有插入指示线时抬高层级，保证线条压在相邻格子之上
-    cellWrapperRaised: {
-      zIndex: 30,
+      position: "absolute" as const,
     },
     cell: {
       flex: 1,
@@ -176,9 +174,6 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
       paddingHorizontal: 2,
       paddingVertical: 4,
       borderRadius: dense ? 12 : 16,
-      // 预留拖拽落点边框宽度，避免高亮时内容抖动
-      borderWidth: 2,
-      borderColor: "transparent",
       gap: dense ? 6 : 8,
     },
     cellActive: {
@@ -188,21 +183,21 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
     cellDragging: {
       opacity: 0.3,
     },
-    // 拖拽插入指示线：只在目标位置画一道竖线，表示插入到该位置之前/之后
-    insertLine: {
+    // 落位动画期间隐藏目标格，由落下的浮层接替显示
+    cellLandingHidden: {
+      opacity: 0,
+    },
+    // 共享的拖拽插入指示线：整条页面条里只渲染一条，位置切换时平滑滑动
+    insertIndicator: {
       position: "absolute" as const,
-      top: 8,
-      bottom: 8,
+      left: 0,
+      top: 0,
       width: 3,
+      // 让竖线中心对齐边界坐标
+      marginLeft: -1.5,
       borderRadius: 2,
       backgroundColor: theme.colors.accent,
-      zIndex: 30,
-    },
-    insertLineBefore: {
-      left: -2,
-    },
-    insertLineAfter: {
-      right: -2,
+      zIndex: 40,
     },
     // 标题截断时把整个格子抬到上层，完整标题不会被相邻图标/下一行遮住
     cellRaised: {
@@ -334,9 +329,11 @@ function buildStyles(theme: PluginTheme, compact: boolean, tier: LayoutTier) {
       position: "absolute" as const,
       left: 0,
       top: 0,
+      zIndex: 120,
+    },
+    dragGhostBody: {
       alignItems: "center" as const,
       gap: 6,
-      zIndex: 120,
     },
     dragGhostIcon: {
       shadowColor: "#000000",
@@ -414,9 +411,14 @@ function ProjectCell({
   columns,
   columnIndex,
   gridWidth,
+  slotX,
+  slotY,
+  cellWidth,
+  cellHeight,
+  pageIndex,
   selected,
   dragging,
-  insertionSide,
+  landingHidden,
   dragDisabled,
   onSelect,
   onOpen,
@@ -438,12 +440,19 @@ function ProjectCell({
   columns: number;
   columnIndex: number;
   gridWidth: number;
+  /** 格子相对整条页面条的槽位坐标与尺寸（绝对定位，松手后从旧槽位顺移过来） */
+  slotX: number;
+  slotY: number;
+  cellWidth: number;
+  cellHeight: number;
+  /** 所在页码（跨页移动时不做顺移，避免横跨整页飞行） */
+  pageIndex: number;
   /** 是否当前选中（鼠标悬停或键盘方向键选中） */
   selected: boolean;
   /** 是否正在被拖拽（源格子变淡占位） */
   dragging: boolean;
-  /** 插入指示线位置：before 画在左边框，after 画在右边框（追加到末尾），null 不画 */
-  insertionSide: "before" | "after" | null;
+  /** 松手落位动画期间隐藏目标格内容，由浮层飞到后再显示 */
+  landingHidden: boolean;
   /** 搜索态等场景禁用拖拽 */
   dragDisabled: boolean;
   onSelect: () => void;
@@ -461,6 +470,66 @@ function ProjectCell({
   const [overlayShift, setOverlayShift] = useState<number | null>(null);
   const nameRef = useRef<ComponentRef<typeof Text>>(null);
 
+  // 槽位变化时的 FLIP 顺移：格子已经在新的 left/top 上，用反向 translate 从旧槽位滑回 0
+  const flipX = useRef(new Animated.Value(0)).current;
+  const flipY = useRef(new Animated.Value(0)).current;
+  const flipAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const prevSlotRef = useRef<{
+    x: number;
+    y: number;
+    page: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  // 用 layout effect 在浏览器绘制前把格子拉回旧槽位，避免先闪到新位置再动画
+  useLayoutEffect(() => {
+    const prev = prevSlotRef.current;
+    prevSlotRef.current = {
+      x: slotX,
+      y: slotY,
+      page: pageIndex,
+      width: cellWidth,
+      height: cellHeight,
+    };
+    if (!prev) return;
+    // 跨页或格子尺寸变化（换档/缩放窗口）直接落位，不做横跨页面的飞行
+    if (prev.page !== pageIndex || prev.width !== cellWidth || prev.height !== cellHeight) {
+      return;
+    }
+    const dx = prev.x - slotX;
+    const dy = prev.y - slotY;
+    if (dx === 0 && dy === 0) return;
+    flipAnimRef.current?.stop();
+    flipX.setValue(dx);
+    flipY.setValue(dy);
+    const anim = Animated.parallel([
+      Animated.timing(flipX, {
+        toValue: 0,
+        duration: CELL_SHIFT_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+      Animated.timing(flipY, {
+        toValue: 0,
+        duration: CELL_SHIFT_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+    ]);
+    flipAnimRef.current = anim;
+    anim.start(() => {
+      if (flipAnimRef.current === anim) flipAnimRef.current = null;
+    });
+  }, [slotX, slotY, pageIndex, cellWidth, cellHeight, flipX, flipY]);
+
+  // 卸载时停止顺移动画
+  useEffect(() => {
+    return () => {
+      flipAnimRef.current?.stop();
+    };
+  }, []);
+
   // 拖拽手势状态：armed 表示已满足触发条件（鼠标按下 / 触摸长按），started 表示已真正开始拖动
   const dragArmedRef = useRef(false);
   const dragStartedRef = useRef(false);
@@ -468,6 +537,14 @@ function ProjectCell({
   // 只要这次按压进入过拖拽（哪怕拖回原位松手），松手后触发的点击一律不再打开项目
   const suppressPressRef = useRef(false);
   const suppressPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (suppressPressTimerRef.current !== null) {
+        clearTimeout(suppressPressTimerRef.current);
+        suppressPressTimerRef.current = null;
+      }
+    };
+  }, []);
   const indexRef = useRef(index);
   indexRef.current = index;
   const dragCallbacksRef = useRef({
@@ -617,8 +694,17 @@ function ProjectCell({
   };
 
   return (
-    <View
-      style={[styles.cellWrapper, insertionSide !== null && styles.cellWrapperRaised]}
+    <Animated.View
+      style={[
+        styles.cellWrapper,
+        {
+          left: slotX,
+          top: slotY,
+          width: cellWidth,
+          height: cellHeight,
+          transform: [{ translateX: flipX }, { translateY: flipY }],
+        },
+      ]}
       {...dragPanResponder.panHandlers}
     >
       <Pressable
@@ -647,6 +733,7 @@ function ProjectCell({
           styles.cell,
           selected && styles.cellActive,
           dragging && styles.cellDragging,
+          landingHidden && styles.cellLandingHidden,
           showFullTitle && styles.cellRaised,
         ]}
       >
@@ -688,22 +775,39 @@ function ProjectCell({
           </Text>
         ) : null}
       </Pressable>
-      {insertionSide ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.insertLine,
-            insertionSide === "before"
-              ? [styles.insertLineBefore, columnIndex === 0 && { left: 0 }]
-              : [styles.insertLineAfter, columnIndex === columns - 1 && { right: 0 }],
-          ]}
-        />
-      ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
-/** 拖拽浮层：跟随指针的图标与名称，不拦截指针事件 */
+/** 浮层里的图标与标题胶囊（拖拽跟随与落位动画共用） */
+function GhostVisual({
+  projectRef,
+  styles,
+  iconSize,
+}: {
+  projectRef: ProjectRef;
+  styles: LaunchpadStyles;
+  iconSize: number;
+}) {
+  const project = useProject(projectRef);
+  if (!project) return null;
+  return (
+    <>
+      <View style={styles.dragGhostIcon}>
+        <View style={styles.iconClip}>
+          <ProjectIcon project={projectRef} size={iconSize} displayName={project.displayName} />
+        </View>
+      </View>
+      <View style={styles.dragGhostNamePill}>
+        <Text numberOfLines={1} ellipsizeMode="tail" style={styles.name}>
+          {project.displayName}
+        </Text>
+      </View>
+    </>
+  );
+}
+
+/** 拖拽浮层：跟随指针，开始拖动时轻微放大淡入，不拦截指针事件 */
 function DragGhost({
   projectRef,
   styles,
@@ -720,8 +824,28 @@ function DragGhost({
   x: number;
   y: number;
 }) {
-  const project = useProject(projectRef);
-  if (!project) return null;
+  const scale = useRef(new Animated.Value(0.9)).current;
+  const opacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const anim = Animated.parallel([
+      Animated.timing(scale, {
+        toValue: 1.06,
+        duration: GHOST_LIFT_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: GHOST_LIFT_MS,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: false,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [scale, opacity]);
+
   return (
     <View
       pointerEvents="none"
@@ -737,17 +861,205 @@ function DragGhost({
         },
       ]}
     >
-      <View style={styles.dragGhostIcon}>
-        <View style={styles.iconClip}>
-          <ProjectIcon project={projectRef} size={iconSize} displayName={project.displayName} />
-        </View>
-      </View>
-      <View style={styles.dragGhostNamePill}>
-        <Text numberOfLines={1} ellipsizeMode="tail" style={styles.name}>
-          {project.displayName}
-        </Text>
-      </View>
+      <Animated.View
+        style={[styles.dragGhostBody, { opacity, transform: [{ scale }] }]}
+      >
+        <GhostVisual projectRef={projectRef} styles={styles} iconSize={iconSize} />
+      </Animated.View>
     </View>
+  );
+}
+
+/** 松手后的落位浮层：从释放位置飞到目标格中心，同时缩小淡出 */
+function LandingGhost({
+  projectRef,
+  styles,
+  iconSize,
+  cellWidth,
+  fromX,
+  fromY,
+  toX,
+  toY,
+  onDone,
+}: {
+  projectRef: ProjectRef;
+  styles: LaunchpadStyles;
+  iconSize: number;
+  cellWidth: number;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  onDone: () => void;
+}) {
+  const progress = useRef(new Animated.Value(0)).current;
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+
+  useEffect(() => {
+    const anim = Animated.timing(progress, {
+      toValue: 1,
+      duration: GHOST_LAND_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    anim.start((result) => {
+      if (result.finished) onDoneRef.current();
+    });
+    return () => anim.stop();
+  }, [progress]);
+
+  const translateX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [fromX - cellWidth / 2, toX - cellWidth / 2],
+  });
+  const translateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [fromY - (iconSize + 8) / 2, toY - (iconSize + 8) / 2],
+  });
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1.06, 1] });
+  const opacity = progress.interpolate({
+    inputRange: [0, 0.65, 1],
+    outputRange: [1, 1, 0],
+  });
+
+  return (
+    <View
+      pointerEvents="none"
+      style={[
+        styles.dragGhost,
+        { width: cellWidth, transform: [{ translateX }, { translateY }] },
+      ]}
+    >
+      <Animated.View style={[styles.dragGhostBody, { opacity, transform: [{ scale }] }]}>
+        <GhostVisual projectRef={projectRef} styles={styles} iconSize={iconSize} />
+      </Animated.View>
+    </View>
+  );
+}
+
+/** 拖拽插入指示线：位置变化时平滑滑到新边界，出现/消失时纵向展开收起 */
+function InsertionIndicator({
+  styles,
+  x,
+  top,
+  height,
+  visible,
+  page,
+}: {
+  styles: LaunchpadStyles;
+  /** 竖线中心相对整条页面条的 x 坐标 */
+  x: number;
+  top: number;
+  height: number;
+  visible: boolean;
+  /** 当前页码，翻页时位置直接对齐当前页，不跨页滑动 */
+  page: number;
+}) {
+  const lineX = useRef(new Animated.Value(x)).current;
+  const lineY = useRef(new Animated.Value(top)).current;
+  const scaleY = useRef(new Animated.Value(0)).current;
+  const opacity = useRef(new Animated.Value(0)).current;
+  const prevVisibleRef = useRef(false);
+  const prevPageRef = useRef(page);
+  const positionAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const visibilityAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  useEffect(() => {
+    const wasVisible = prevVisibleRef.current;
+    const pageChanged = prevPageRef.current !== page;
+    prevVisibleRef.current = visible;
+    prevPageRef.current = page;
+
+    if (!visible) {
+      if (!wasVisible) return;
+      visibilityAnimRef.current?.stop();
+      const hide = Animated.parallel([
+        Animated.timing(opacity, {
+          toValue: 0,
+          duration: LINE_HIDE_MS,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: false,
+        }),
+        Animated.timing(scaleY, {
+          toValue: 0,
+          duration: LINE_HIDE_MS,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: false,
+        }),
+      ]);
+      visibilityAnimRef.current = hide;
+      hide.start();
+      return;
+    }
+
+    if (!wasVisible || pageChanged) {
+      // 首次出现或翻页后：位置直接对齐，不跨页滑动
+      positionAnimRef.current?.stop();
+      lineX.setValue(x);
+      lineY.setValue(top);
+    } else {
+      positionAnimRef.current?.stop();
+      const move = Animated.parallel([
+        Animated.timing(lineX, {
+          toValue: x,
+          duration: LINE_MOVE_MS,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: false,
+        }),
+        Animated.timing(lineY, {
+          toValue: top,
+          duration: LINE_MOVE_MS,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: false,
+        }),
+      ]);
+      positionAnimRef.current = move;
+      move.start();
+    }
+
+    if (!wasVisible) {
+      visibilityAnimRef.current?.stop();
+      scaleY.setValue(0);
+      const show = Animated.parallel([
+        Animated.timing(opacity, {
+          toValue: 1,
+          duration: LINE_SHOW_MS,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: false,
+        }),
+        Animated.timing(scaleY, {
+          toValue: 1,
+          duration: LINE_SHOW_MS,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: false,
+        }),
+      ]);
+      visibilityAnimRef.current = show;
+      show.start();
+    }
+  }, [visible, x, top, page, lineX, lineY, scaleY, opacity]);
+
+  // 卸载时停止未完成的动画
+  useEffect(() => {
+    return () => {
+      positionAnimRef.current?.stop();
+      visibilityAnimRef.current?.stop();
+    };
+  }, []);
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.insertIndicator,
+        {
+          height,
+          opacity,
+          transform: [{ translateX: lineX }, { translateY: lineY }, { scaleY }],
+        },
+      ]}
+    />
   );
 }
 
@@ -841,6 +1153,18 @@ interface DragState {
   localY: number;
 }
 
+/** 松手后浮层落回目标格的动画参数 */
+interface LandingGhostState {
+  projectRef: ProjectRef;
+  /** 目标项目 key，用于落位期间隐藏目标格内容 */
+  key: string;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  cellWidth: number;
+}
+
 /** 空顺序列表常量，避免每次渲染创建新数组触发 memo 重算 */
 const EMPTY_ORDER: string[] = [];
 
@@ -870,6 +1194,10 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   // 拖拽状态：null 表示当前没有拖动图标
   const [dragState, setDragState] = useState<DragState | null>(null);
+  // 松手后的落位浮层：动画结束后清空
+  const [landingGhost, setLandingGhost] = useState<LandingGhostState | null>(null);
+  // 上一次插入指示线的位置：拖拽结束后保留位置用于淡出
+  const indicatorRef = useRef<InsertionLinePosition | null>(null);
   // 松手后先本地显示新顺序，等主机设置推送回来再清空，避免顺序闪回
   const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
 
@@ -966,16 +1294,14 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
   const iconSize = tier.iconSize;
   const styles = useMemo(() => buildStyles(theme, compact, tier), [theme, compact, tier]);
   const gridWidth = gridSize?.width ?? 0;
+  const gridHeight = gridSize?.height ?? 0;
+  const cellWidth = tier.columns > 0 ? gridWidth / tier.columns : 0;
+  const cellHeight = tier.rows > 0 ? gridHeight / tier.rows : 0;
 
   // 每页项目数随档位变化；分页结果保持当前显示顺序（自定义顺序或搜索得分顺序）
   const pages = useMemo(() => chunkPages(displayRefs, pageSize), [displayRefs, pageSize]);
   const pageCount = pages.length;
   const currentPage = clampPage(searching ? searchPage : page, pageCount);
-  // 每页的固定格子布局；页数、行列数变化时才重算
-  const pageGrids = useMemo(
-    () => pages.map((pageRefs) => layoutPage(pageRefs, tier.columns, tier.rows)),
-    [pages, tier.columns, tier.rows],
-  );
 
   const totalCount = allRefs.length;
 
@@ -1013,8 +1339,10 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     width: gridWidth,
     height: gridSize?.height ?? 0,
   };
-  const displayKeysRef = useRef<string[]>(visibleKeys);
+  const displayKeysRef = useRef<readonly string[]>(visibleKeys);
   displayKeysRef.current = visibleKeys;
+  const displayRefsRef = useRef<readonly ProjectRef[]>(displayRefs);
+  displayRefsRef.current = displayRefs;
   const gridWindowRectRef = useRef<ClientRect | null>(null);
   const screenWindowRectRef = useRef<ClientRect | null>(null);
   const dragArmedRef = useRef(false);
@@ -1128,6 +1456,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     dragFromIndexRef.current = -1;
     dragInsertRef.current = -1;
     setDragState(null);
+    setLandingGhost(null);
   };
 
   /** 保存完整自定义顺序到主机设置；失败时提示并回退到主机当前顺序 */
@@ -1157,6 +1486,7 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     if (!projectRef) return;
     refreshDragRects();
     clearEdgeTimer();
+    setLandingGhost(null);
     setContextMenu(null);
     setHovered(null);
     setSelectedKey(null);
@@ -1192,19 +1522,48 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     updateEdgeFlip(clientX, clientY);
   };
 
-  /** 松手：按插入边界把源项目移到对应位置并保存到主机设置 */
+  /** 松手：按插入边界把源项目移到对应位置并保存到主机设置，同时启动落位动画 */
   const handleDragEnd = (clientX: number, clientY: number) => {
     if (!dragActiveRef.current) return;
     const from = dragFromIndexRef.current;
     const insertion =
       computeInsertionAt(clientX, clientY, currentPageRef.current) ?? dragInsertRef.current;
-    cleanupDrag();
-    if (from < 0 || insertion < 0) return;
-    // 插入边界是原列表中的位置：源项目在边界之前时，移除源项目会让边界左移一位
-    const target = insertion > from ? insertion - 1 : insertion;
-    if (target === from) return;
     const keys = displayKeysRef.current;
-    if (from >= keys.length) return;
+    // 插入边界是原列表中的位置：源项目在边界之前时，移除源项目会让边界左移一位
+    const target =
+      from >= 0 && insertion >= 0 ? (insertion > from ? insertion - 1 : insertion) : from;
+    const moved = from >= 0 && target !== from && from < keys.length;
+    const destIndex = moved ? target : from;
+    const projectRef = from >= 0 ? displayRefsRef.current[from] : undefined;
+
+    // 计算落位浮层的起止坐标（必须在 cleanupDrag 清掉之前读取）
+    const screenRect = screenWindowRectRef.current;
+    const gridRect = gridWindowRectRef.current;
+    const g = geometryRef.current;
+    let landing: LandingGhostState | null = null;
+    if (projectRef && screenRect && gridRect && g.width > 0 && g.height > 0) {
+      const page = currentPageRef.current;
+      const within = destIndex - page * g.pageSize;
+      if (within >= 0 && within < g.pageSize) {
+        const cw = g.width / g.columns;
+        const ch = g.height / g.rows;
+        const column = within % g.columns;
+        const row = Math.floor(within / g.columns);
+        landing = {
+          projectRef,
+          key: projectKey(projectRef),
+          fromX: clientX - screenRect.left,
+          fromY: clientY - screenRect.top,
+          toX: gridRect.left - screenRect.left + column * cw + cw / 2,
+          toY: gridRect.top - screenRect.top + row * ch + ch / 2,
+          cellWidth: cw,
+        };
+      }
+    }
+
+    cleanupDrag();
+    if (landing) setLandingGhost(landing);
+    if (!moved) return;
     const next = moveItem(keys, from, target);
     setPendingOrder(next);
     void persistOrder(next);
@@ -1648,6 +2007,22 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
     return map;
   }, [hosts]);
 
+  // 当前拖拽插入指示线的位置；拖拽结束后沿用最后一次位置做淡出动画
+  const liveIndicator = dragState
+    ? resolveInsertionLine(dragState.insertIndex, {
+        page: currentPage,
+        pageSize,
+        columns: tier.columns,
+        rows: tier.rows,
+        count: displayRefs.length,
+        pageWidth: gridWidth,
+        cellWidth,
+        cellHeight,
+      })
+    : null;
+  if (liveIndicator) indicatorRef.current = liveIndicator;
+  const indicator = liveIndicator ?? indicatorRef.current;
+
   return (
     <View ref={screenRef} style={styles.screen}>
       <View style={styles.header}>
@@ -1711,71 +2086,66 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
             <Text style={styles.emptyTitle}>{t("empty.noMatchesTitle")}</Text>
             <Text style={styles.emptyHint}>{t("empty.noMatchesHint")}</Text>
           </View>
-        ) : gridWidth > 0 ? (
-          // 所有页横向排成一条页面条，translateX 控制当前页
+        ) : gridWidth > 0 && gridHeight > 0 ? (
+          // 所有页横向排成一条页面条，translateX 控制当前页；格子按槽位绝对定位
           <Animated.View
             style={[
               styles.strip,
               { width: gridWidth * pageCount, transform: [{ translateX: slideX }] },
             ]}
           >
-            {pageGrids.map((gridRows, pageIndex) => {
-              // 当前页最后一个项目的扁平下标，用于把末尾插入边界画在它右边框
-              const pageLast = Math.min(displayRefs.length, (pageIndex + 1) * pageSize) - 1;
+            {displayRefs.map((ref, flatIndex) => {
+              const pageIndex = Math.floor(flatIndex / pageSize);
+              const withinPage = flatIndex - pageIndex * pageSize;
+              const column = withinPage % tier.columns;
+              const row = Math.floor(withinPage / tier.columns);
+              const key = projectKey(ref);
               return (
-                <View key={pageIndex} style={[styles.page, { width: gridWidth }]}>
-                  {gridRows.map((row, rowIndex) => (
-                    <View key={rowIndex} style={styles.row}>
-                      {row.map((ref, colIndex) => {
-                        if (!ref) return <View key={colIndex} style={styles.cell} />;
-                        const flatIndex = pageIndex * pageSize + rowIndex * tier.columns + colIndex;
-                        // 插入边界落在本页：边界下标对应格子画左边框；页末/全部末尾画最后一项右边框
-                        let insertionSide: "before" | "after" | null = null;
-                        if (dragState && pageIndex === currentPage) {
-                          if (dragState.insertIndex === flatIndex) {
-                            insertionSide = "before";
-                          } else if (dragState.insertIndex > pageLast && flatIndex === pageLast) {
-                            insertionSide = "after";
-                          }
-                        }
-                        return (
-                          <ProjectCell
-                            key={projectKey(ref)}
-                            projectRef={ref}
-                            index={flatIndex}
-                            theme={theme}
-                            styles={styles}
-                            iconSize={iconSize}
-                            hostLabel={showHosts ? (hostLabels.get(ref.hostId) ?? ref.hostId) : null}
-                            columns={tier.columns}
-                            columnIndex={colIndex}
-                            gridWidth={gridWidth}
-                            selected={selectedKey === projectKey(ref)}
-                            dragging={dragState !== null && dragState.fromIndex === flatIndex}
-                            insertionSide={insertionSide}
-                            dragDisabled={searching || displayRefs.length <= 1}
-                            onSelect={() => {
-                              if (dragActiveRef.current || dragArmedRef.current) return;
-                              setSelectedKey(projectKey(ref));
-                            }}
-                            onOpen={openProject}
-                            onHover={(project) => {
-                              if (dragActiveRef.current || dragArmedRef.current) return;
-                              setHovered(project);
-                            }}
-                            onDragStart={handleDragStart}
-                            onDragMove={handleDragMove}
-                            onDragEnd={handleDragEnd}
-                            onDragCancel={cancelDrag}
-                            onDragArmChange={handleDragArmChange}
-                          />
-                        );
-                      })}
-                    </View>
-                  ))}
-                </View>
+                <ProjectCell
+                  key={key}
+                  projectRef={ref}
+                  index={flatIndex}
+                  theme={theme}
+                  styles={styles}
+                  iconSize={iconSize}
+                  hostLabel={showHosts ? (hostLabels.get(ref.hostId) ?? ref.hostId) : null}
+                  columns={tier.columns}
+                  columnIndex={column}
+                  gridWidth={gridWidth}
+                  slotX={pageIndex * gridWidth + column * cellWidth}
+                  slotY={row * cellHeight}
+                  cellWidth={cellWidth}
+                  cellHeight={cellHeight}
+                  pageIndex={pageIndex}
+                  selected={selectedKey === key}
+                  dragging={dragState !== null && dragState.fromIndex === flatIndex}
+                  landingHidden={landingGhost?.key === key}
+                  dragDisabled={searching || displayRefs.length <= 1}
+                  onSelect={() => {
+                    if (dragActiveRef.current || dragArmedRef.current) return;
+                    setSelectedKey(key);
+                  }}
+                  onOpen={openProject}
+                  onHover={(project) => {
+                    if (dragActiveRef.current || dragArmedRef.current) return;
+                    setHovered(project);
+                  }}
+                  onDragStart={handleDragStart}
+                  onDragMove={handleDragMove}
+                  onDragEnd={handleDragEnd}
+                  onDragCancel={cancelDrag}
+                  onDragArmChange={handleDragArmChange}
+                />
               );
             })}
+            <InsertionIndicator
+              styles={styles}
+              x={indicator?.x ?? 0}
+              top={indicator?.top ?? 0}
+              height={indicator?.height ?? 0}
+              visible={dragState !== null && liveIndicator !== null}
+              page={currentPage}
+            />
           </Animated.View>
         ) : null}
       </View>
@@ -1836,14 +2206,29 @@ export function LaunchpadScreen({ theme, layout }: PluginScreenProps) {
           onAction={handleProjectMenuAction}
         />
       ) : null}
-      {dragState && gridWidth > 0 ? (
+      {dragState && cellWidth > 0 ? (
         <DragGhost
           projectRef={dragState.projectRef}
           styles={styles}
           iconSize={iconSize}
-          cellWidth={gridWidth / tier.columns}
+          cellWidth={cellWidth}
           x={dragState.localX}
           y={dragState.localY}
+        />
+      ) : null}
+      {landingGhost ? (
+        <LandingGhost
+          projectRef={landingGhost.projectRef}
+          styles={styles}
+          iconSize={iconSize}
+          cellWidth={landingGhost.cellWidth}
+          fromX={landingGhost.fromX}
+          fromY={landingGhost.fromY}
+          toX={landingGhost.toX}
+          toY={landingGhost.toY}
+          onDone={() => {
+            setLandingGhost((current) => (current === landingGhost ? null : current));
+          }}
         />
       ) : null}
     </View>

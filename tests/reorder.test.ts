@@ -5,6 +5,7 @@ import {
   moveItem,
   resolveEdgeFlip,
   resolveInsertionIndex,
+  resolveInsertionLine,
   sameOrder,
 } from "../shared/reorder.ts";
 
@@ -96,6 +97,42 @@ test("resolveInsertionIndex 无项目或无尺寸时返回 null", () => {
   };
   assert.equal(resolveInsertionIndex(100, 100, geometry), null);
   assert.equal(resolveInsertionIndex(100, 100, { ...geometry, count: 5, width: 0 }), null);
+});
+
+test("resolveInsertionLine 把插入边界换算成当前页竖线位置", () => {
+  const geometry = {
+    page: 0,
+    pageSize: 35,
+    columns: 7,
+    rows: 5,
+    count: 40,
+    pageWidth: 700,
+    cellWidth: 100,
+    cellHeight: 100,
+  };
+  // 插入到下标 9 之前：第 2 行第 3 列左边框 x=200，top=1*100+6
+  assert.deepEqual(resolveInsertionLine(9, geometry), { x: 200, top: 106, height: 88 });
+  // 第一页末尾之后（边界 35）：画在最后一个项目（下标 34，第 7 列）右边框；
+  // 线条中心夹在页面右边界内 1.5px
+  assert.equal(resolveInsertionLine(35, geometry)?.x, 698.5);
+  assert.equal(resolveInsertionLine(35, geometry)?.top, 406);
+  // 第二页第一个边界：x 加一页宽度 700，并夹在页面左边界内 1.5px
+  assert.equal(resolveInsertionLine(35, { ...geometry, page: 1 })?.x, 701.5);
+});
+
+test("resolveInsertionLine 无项目或无尺寸时返回 null", () => {
+  const geometry = {
+    page: 0,
+    pageSize: 35,
+    columns: 7,
+    rows: 5,
+    count: 0,
+    pageWidth: 700,
+    cellWidth: 100,
+    cellHeight: 100,
+  };
+  assert.equal(resolveInsertionLine(0, geometry), null);
+  assert.equal(resolveInsertionLine(0, { ...geometry, count: 5, cellWidth: 0 }), null);
 });
 
 test("resolveEdgeFlip 只有靠近左右边缘才返回翻页方向", () => {

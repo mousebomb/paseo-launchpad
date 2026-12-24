@@ -98,6 +98,83 @@ export function resolveInsertionIndex(
   return withinCellX < cellWidth / 2 ? slot : slot + 1;
 }
 
+/** 插入指示线几何计算参数 */
+export interface InsertionLineGeometry {
+  /** 当前页码（从 0 开始） */
+  page: number;
+  pageSize: number;
+  columns: number;
+  rows: number;
+  /** 全部项目总数 */
+  count: number;
+  /** 单页宽度（px） */
+  pageWidth: number;
+  /** 单个格子宽高（px） */
+  cellWidth: number;
+  cellHeight: number;
+}
+
+/** 插入指示线在页面条中的位置（x 为竖线中心，top/height 已留出上下边距） */
+export interface InsertionLinePosition {
+  x: number;
+  top: number;
+  height: number;
+}
+
+/** 指示线上下各留出的内边距（px） */
+const INSERT_LINE_INSET = 6;
+/** 指示线半宽，用于把线条中心夹在页面左右边界内（px） */
+const INSERT_LINE_HALF = 1.5;
+
+/**
+ * 把插入边界下标换算成页面条中当前页的竖线位置。
+ * 边界指向本页某个项目时画在该项目左边框；指向本页末尾之后时画在最后一个项目右边框。
+ * 返回的 x 是相对整条页面条的绝对坐标（已包含页码偏移），可直接放进页面条内渲染。
+ */
+export function resolveInsertionLine(
+  insertIndex: number,
+  geometry: InsertionLineGeometry,
+): InsertionLinePosition | null {
+  const { page, pageSize, columns, rows, count, pageWidth, cellWidth, cellHeight } = geometry;
+  if (
+    count <= 0 ||
+    pageWidth <= 0 ||
+    cellWidth <= 0 ||
+    cellHeight <= 0 ||
+    columns <= 0 ||
+    rows <= 0
+  ) {
+    return null;
+  }
+  const pageFirst = page * pageSize;
+  const pageLast = Math.min(count, pageFirst + pageSize) - 1;
+  if (pageLast < pageFirst) return null;
+
+  let boundaryX: number;
+  let row: number;
+  if (insertIndex <= pageLast) {
+    // 夹在本页范围内，避免异常下标把线画到别的页
+    const index = Math.max(insertIndex, pageFirst);
+    const local = index - pageFirst;
+    const column = local % columns;
+    row = Math.min(rows - 1, Math.floor(local / columns));
+    boundaryX = column * cellWidth;
+  } else {
+    // 本页末尾之后：画在最后一个项目的右边框
+    const local = pageLast - pageFirst;
+    const column = local % columns;
+    row = Math.min(rows - 1, Math.floor(local / columns));
+    boundaryX = (column + 1) * cellWidth;
+  }
+
+  const clampedX = Math.min(Math.max(boundaryX, INSERT_LINE_HALF), pageWidth - INSERT_LINE_HALF);
+  return {
+    x: page * pageWidth + clampedX,
+    top: row * cellHeight + INSERT_LINE_INSET,
+    height: Math.max(cellHeight - INSERT_LINE_INSET * 2, 1),
+  };
+}
+
 /** 指针是否位于网格左右边缘的自动翻页区：-1 左边缘，1 右边缘，0 不在边缘 */
 export function resolveEdgeFlip(x: number, width: number, margin = DRAG_EDGE_MARGIN): -1 | 0 | 1 {
   if (width <= 0 || margin <= 0) return 0;
